@@ -1,0 +1,40 @@
+server:
+  port: 8080
+  address: 0.0.0.0
+
+spring:
+  application:
+    name: lab3
+  config:
+    import: optional:file:.env[.properties]
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
+      connection-timeout: 20000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    baseline-version: '0'
+
+app:
+  supabase:
+    url: ${SUPABASE_URL}
+    publishable-key: ${SUPABASE_PUBLISHABLE_KEY}
+    secret-key: ${SUPABASE_SECRET_KEY}
+    jwt-secret: ${SUPABASE_JWT_SECRET:}
+  mqtt:
+    url: ${MQTT_URL:tcp://broker.hivemq.com:1883}
+    topic-prefix: ${TOPIC_PREFIX}
+  bootstrap:
+    admin-email: ${ADMIN_EMAIL}
+    admin-password: ${ADMIN_PASSWORD}
+    seed-demo: ${SEED_DEMO:true}
