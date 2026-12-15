@@ -1,0 +1,8 @@
+{
+  "name": "htn-lab3-sim-device",
+  "private": true,
+  "type": "module",
+  "description": "Virtual farm + LED devices for testing the Lab3 server without Wokwi",
+  "scripts": { "start": "node sim-device.mjs" },
+  "dependencies": { "mqtt": "^5.10.0" }
+}
