@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Đăng nhập – HTN Lab3 IoT</title>
+  <link rel="stylesheet" href="/css/app.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="/js/common.js"></script>
+</head>
+<body>
+<div class="login-wrap">
+  <div class="card login-card">
+    <h1>HTN Lab3 IoT</h1>
+    <p class="muted">Nông trại thông minh &amp; Bảng LED quảng cáo</p>
+    <form id="loginForm">
+      <div class="field">
+        <label for="email">Email</label>
+        <input id="email" type="email" autocomplete="username" required>
+      </div>
+      <div class="field">
+        <label for="password">Mật khẩu</label>
+        <input id="password" type="password" autocomplete="current-password" required>
+      </div>
+      <p class="error" id="err"></p>
+      <button type="submit" style="width:100%">Đăng nhập</button>
+    </form>
+    <p class="muted" style="margin-top:14px">Tài khoản do quản trị viên cấp. Không có đăng ký công khai.</p>
+  </div>
+</div>
+<script>
+  (async () => {
+    // Already logged in? Go to home page.
+    try {
+      await App.init();
+      const { data } = await (await App.init()).auth.getSession();
+      if (data.session) location.href = App.homeFor(await App.loadMe());
+    } catch (e) { /* stay on login */ }
+  })();
+
+  document.getElementById('loginForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const err = document.getElementById('err');
+    err.textContent = '';
+    try {
+      const me = await App.login(
+        document.getElementById('email').value.trim(),
+        document.getElementById('password').value
+      );
+      location.href = App.homeFor(me);
+    } catch (ex) {
+      err.textContent = ex.message === 'Invalid login credentials'
+        ? 'Sai email hoặc mật khẩu' : ex.message;
+    }
+  };
+</script>
+</body>
+</html>

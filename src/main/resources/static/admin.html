@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quản trị – HTN Lab3 IoT</title>
+  <link rel="stylesheet" href="/css/app.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="/js/common.js"></script>
+</head>
+<body>
+<main>
+  <div class="card">
+    <h2>Người dùng</h2>
+    <form id="userForm" class="form-grid">
+      <div class="field"><label>Email</label><input name="email" type="email" required></div>
+      <div class="field"><label>Mật khẩu (≥ 6 ký tự)</label><input name="password" type="text" minlength="6" required></div>
+      <div class="field"><label>Họ tên</label><input name="fullName"></div>
+      <div class="field"><label>Vai trò</label><select name="role"><option value="USER">USER</option><option value="ADMIN">ADMIN</option></select></div>
+      <div class="field" style="align-self:end"><button type="submit">Tạo tài khoản</button></div>
+    </form>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Email</th><th>Họ tên</th><th>Vai trò</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+        <tbody id="userRows"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Thiết bị</h2>
+    <form id="deviceForm" class="form-grid">
+      <div class="field"><label>UID (vd farm-02)</label><input name="uid" required pattern="[a-z0-9][a-z0-9\-_]{1,62}"></div>
+      <div class="field"><label>Loại</label><select name="type"><option value="farm">Nông trại</option><option value="led">Bảng LED</option></select></div>
+      <div class="field"><label>Tên</label><input name="name"></div>
+      <div class="field"><label>Vị trí</label><input name="location"></div>
+      <div class="field"><label>Chủ sở hữu</label><select name="ownerId" class="owner-select"></select></div>
+      <div class="field" style="align-self:end"><button type="submit">Thêm thiết bị</button></div>
+    </form>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>UID</th><th>Loại</th><th>Tên / vị trí</th><th>Trạng thái</th><th>Chủ sở hữu</th><th></th></tr></thead>
+        <tbody id="deviceRows"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row between"><h2>Nhật ký hoạt động (100 dòng mới nhất)</h2><button class="small secondary" id="reloadLogs">Tải lại</button></div>
+    <div class="table-wrap" style="max-height:420px;overflow-y:auto">
+      <table>
+        <thead><tr><th>Thời gian</th><th>Người thực hiện</th><th>Thiết bị</th><th>Hành động</th><th>Chi tiết</th></tr></thead>
+        <tbody id="logRows"></tbody>
+      </table>
+    </div>
+  </div>
+</main>
+<script src="/js/admin.js"></script>
+</body>
+</html>

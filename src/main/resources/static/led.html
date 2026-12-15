@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bảng LED – HTN Lab3 IoT</title>
+  <link rel="stylesheet" href="/css/app.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@stomp/stompjs@7/bundles/stomp.umd.min.js"></script>
+  <script src="/js/common.js"></script>
+</head>
+<body>
+<main>
+  <div class="card">
+    <h2>Bảng LED của tôi</h2>
+    <div class="led-list" id="ledList"></div>
+    <p id="noLed" class="muted hidden">Bạn chưa được gán bảng LED nào. Liên hệ quản trị viên.</p>
+  </div>
+
+  <div id="ledContent" class="hidden">
+    <div class="card">
+      <div class="row between">
+        <div class="row">
+          <h2 id="ledName" style="margin:0"></h2>
+          <span id="onlineBadge" class="badge offline">offline</span>
+        </div>
+        <div class="row">
+          <span class="muted" id="deviceVersion"></span>
+          <button class="small secondary" id="editInfoBtn">Sửa tên / vị trí</button>
+        </div>
+      </div>
+      <p class="muted" id="ledLocation"></p>
+      <div class="matrix-box"><canvas id="matrix" width="640" height="160"></canvas></div>
+      <p class="muted">Xem trước (8×32 điểm). Chữ có dấu được bỏ dấu khi gửi xuống bảng LED.</p>
+    </div>
+
+    <div class="grid grid-2">
+      <div class="card">
+        <h2>Nội dung (playlist)</h2>
+        <div id="playlist"></div>
+        <div class="row" style="margin-top:10px">
+          <button class="secondary" id="addRow">+ Thêm dòng</button>
+          <span class="spacer"></span>
+          <button id="saveContent">Lưu &amp; gửi xuống bảng</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Hiển thị</h2>
+        <div class="switch-row">
+          <strong>Bật bảng LED</strong>
+          <label class="switch"><input type="checkbox" id="power"><span class="slider"></span></label>
+        </div>
+        <div class="field" style="margin-top:10px">
+          <label>Độ sáng: <span id="brightVal"></span>/15</label>
+          <input type="range" id="brightness" min="0" max="15">
+        </div>
+        <div class="row">
+          <input type="checkbox" id="autoBrightness"> <label for="autoBrightness" style="margin:0">Tự chỉnh độ sáng theo cảm biến ánh sáng</label>
+        </div>
+        <p class="muted">Độ sáng được lưu khi bấm “Lưu &amp; gửi xuống bảng”.</p>
+
+        <h3 style="margin-top:18px">Giờ hoạt động</h3>
+        <div class="row" style="margin-bottom:10px">
+          <input type="checkbox" id="schedEnabled"> <label for="schedEnabled" style="margin:0">Tự bật/tắt theo giờ</label>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label>Giờ bật</label><input type="time" id="onTime"></div>
+          <div class="field"><label>Giờ tắt</label><input type="time" id="offTime"></div>
+        </div>
+        <button class="secondary" id="saveSchedule">Lưu giờ hoạt động</button>
+      </div>
+    </div>
+  </div>
+</main>
+<script src="/js/led.js"></script>
+</body>
+</html>
