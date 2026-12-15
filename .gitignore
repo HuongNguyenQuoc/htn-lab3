@@ -33,3 +33,6 @@ build/
 .vscode/
 
 .env
+
+### Node (tools/) ###
+node_modules/
