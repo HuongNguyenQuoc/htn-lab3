@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "author": "HTN Lab3",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "wokwi-esp32-devkit-v1", "id": "esp", "top": 0, "left": 0, "attrs": {} },
+    { "type": "wokwi-max7219-matrix", "id": "matrix", "top": -140, "left": -60, "attrs": { "chain": "4", "color": "red" } },
+    { "type": "wokwi-photoresistor-sensor", "id": "ldr", "top": 60, "left": 200, "attrs": {} },
+    { "type": "wokwi-pushbutton", "id": "btn", "top": 180, "left": 200, "attrs": { "color": "green", "label": "NEXT" } },
+    { "type": "wokwi-led", "id": "status", "top": 20, "left": -120, "attrs": { "color": "limegreen", "label": "MQTT" } },
+    { "type": "wokwi-resistor", "id": "r1", "top": 110, "left": -130, "rotate": 90, "attrs": { "value": "220" } }
+  ],
+  "connections": [
+    [ "esp:TX0", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX0", "$serialMonitor:TX", "", [] ],
+
+    [ "matrix:V+", "esp:VIN", "red", [] ],
+    [ "matrix:GND", "esp:GND.1", "black", [] ],
+    [ "matrix:DIN", "esp:D23", "blue", [] ],
+    [ "matrix:CS", "esp:D5", "green", [] ],
+    [ "matrix:CLK", "esp:D18", "orange", [] ],
+
+    [ "ldr:VCC", "esp:3V3", "red", [] ],
+    [ "ldr:GND", "esp:GND.1", "black", [] ],
+    [ "ldr:AO", "esp:D34", "orange", [] ],
+
+    [ "btn:1.l", "esp:D4", "green", [] ],
+    [ "btn:2.l", "esp:GND.1", "black", [] ],
+
+    [ "esp:D2", "r1:1", "limegreen", [] ],
+    [ "r1:2", "status:A", "limegreen", [] ],
+    [ "status:C", "esp:GND.2", "black", [] ]
+  ],
+  "dependencies": {}
+}
