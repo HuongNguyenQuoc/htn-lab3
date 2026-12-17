@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: htn-lab3-server
+    runtime: docker
+    region: singapore
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/public-config
+    envVars:
+      - key: JAVA_TOOL_OPTIONS
+        value: -Xms128m -Xmx300m -XX:+UseSerialGC
+      - key: TZ
+        value: Asia/Ho_Chi_Minh
+      - key: MQTT_URL
+        value: tcp://broker.hivemq.com:1883
+      - key: SEED_DEMO
+        value: "true"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      # Chỉ thêm SUPABASE_JWT_SECRET thủ công trên Render nếu Supabase dùng HS256 (ES256 để trống)
+      - key: DB_URL
+        sync: false
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: TOPIC_PREFIX
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false

@@ -1,116 +1,220 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Nông trại – HTN Lab3 IoT</title>
-  <link rel="stylesheet" href="/css/app.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nông trại thông minh — Lab3 IoT</title>
+  <link rel="stylesheet" href="/css/style.css" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/@stomp/stompjs@7/bundles/stomp.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
-  <script src="/js/common.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
 </head>
 <body>
-<main>
-  <div class="card row between">
-    <div class="row">
-      <select id="farmSelect" style="width:auto"></select>
-      <span id="onlineBadge" class="badge offline">offline</span>
-      <span class="muted" id="lastSeen"></span>
-    </div>
-    <div class="row">
-      <span class="muted" id="location"></span>
-      <button class="small secondary" id="editInfoBtn">Sửa tên / vị trí</button>
-    </div>
-  </div>
+  <header class="navbar" id="navbar"></header>
 
-  <div id="noFarm" class="card hidden">Bạn chưa được gán nông trại nào. Liên hệ quản trị viên.</div>
-
-  <div id="farmContent">
-    <div class="stats">
-      <div class="stat" id="st-temp"><div class="label">Nhiệt độ</div><div class="value"><span>—</span><span class="unit">°C</span></div></div>
-      <div class="stat" id="st-hum"><div class="label">Độ ẩm không khí</div><div class="value"><span>—</span><span class="unit">%</span></div></div>
-      <div class="stat" id="st-lux"><div class="label">Ánh sáng</div><div class="value"><span>—</span><span class="unit">lux</span></div></div>
-      <div class="stat" id="st-soil"><div class="label">Độ ẩm đất</div><div class="value"><span>—</span><span class="unit">%</span></div></div>
-      <div class="stat" id="st-water"><div class="label">Mực nước bồn</div><div class="value"><span>—</span><span class="unit">%</span></div></div>
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1>🌿 Giám sát &amp; Điều khiển Nông trại</h1>
+        <div class="muted" id="farmSubtitle">Đang tải danh sách thiết bị...</div>
+      </div>
+      <div class="flex-gap">
+        <select id="farmSelect" style="width:auto;min-width:190px;"></select>
+        <span id="onlineBadge" class="badge badge-offline">● Ngoại tuyến</span>
+      </div>
     </div>
 
-    <div class="grid grid-2">
-      <div class="card">
-        <div class="row between">
-          <h2>Điều khiển thiết bị</h2>
-          <div class="seg" id="modeSeg">
-            <button data-mode="AUTO">AUTO</button>
-            <button data-mode="MANUAL">MANUAL</button>
+    <div id="emptyState" class="card" style="display:none;">
+      <p class="muted">Tài khoản của bạn chưa được gán thiết bị nông trại nào. Liên hệ quản trị viên để được cấp thiết bị.</p>
+    </div>
+
+    <div id="farmContent" style="display:none;">
+      <section class="grid grid-sensors">
+        <div class="sensor-card">
+          <div class="sensor-label">Nhiệt độ</div>
+          <div class="sensor-value" id="valTemp">-- °C</div>
+          <div class="sensor-sub" id="subLastSeen">Cập nhật: --</div>
+        </div>
+        <div class="sensor-card">
+          <div class="sensor-label">Độ ẩm không khí</div>
+          <div class="sensor-value" id="valHum">-- %</div>
+          <div class="sensor-sub">Cảm biến DHT22</div>
+        </div>
+        <div class="sensor-card">
+          <div class="sensor-label">Ánh sáng</div>
+          <div class="sensor-value" id="valLux">-- lux</div>
+          <div class="sensor-sub">Quang trở LDR</div>
+        </div>
+        <div class="sensor-card">
+          <div class="sensor-label">Độ ẩm đất</div>
+          <div class="sensor-value" id="valSoil">-- %</div>
+          <div class="progress-bar"><div class="progress-fill" id="barSoil" style="width:0%;background:#10b981;"></div></div>
+        </div>
+        <div class="sensor-card">
+          <div class="sensor-label">Mực nước bồn</div>
+          <div class="sensor-value" id="valWater">-- %</div>
+          <div class="progress-bar"><div class="progress-fill" id="barWater" style="width:0%;"></div></div>
+        </div>
+      </section>
+
+      <section class="grid grid-2 mt-16">
+        <div class="card">
+          <h2>
+            <span>🎛️ Điều khiển thiết bị</span>
+            <span id="modeBadge" class="badge badge-info">AUTO</span>
+          </h2>
+          <div class="flex-gap" style="margin-bottom:12px;">
+            <button id="btnModeAuto" class="btn btn-sm">Chế độ TỰ ĐỘNG (AUTO)</button>
+            <button id="btnModeManual" class="btn btn-secondary btn-sm">Chế độ THỦ CÔNG (MANUAL)</button>
+          </div>
+          <p class="muted" style="margin-bottom:12px;">
+            Bấm nút điều khiển thủ công sẽ tự chuyển sang MANUAL. ESP32 luôn tự khóa bơm nếu mực nước thấp hơn ngưỡng an toàn.
+          </p>
+
+          <div class="relay-row">
+            <div>
+              <div class="relay-title">💧 Máy bơm tưới</div>
+              <div class="relay-state" id="statePump">Trạng thái: --</div>
+            </div>
+            <div class="flex-gap">
+              <button class="btn btn-sm" data-relay="pump" data-state="true" data-duration="30">Tưới 30s</button>
+              <button class="btn btn-secondary btn-sm" data-relay="pump" data-state="true">Bật</button>
+              <button class="btn btn-danger btn-sm" data-relay="pump" data-state="false">Tắt</button>
+            </div>
+          </div>
+
+          <div class="relay-row">
+            <div>
+              <div class="relay-title">🌀 Quạt thông gió</div>
+              <div class="relay-state" id="stateFan">Trạng thái: --</div>
+            </div>
+            <div class="flex-gap">
+              <button class="btn btn-sm" data-relay="fan" data-state="true">Bật</button>
+              <button class="btn btn-danger btn-sm" data-relay="fan" data-state="false">Tắt</button>
+            </div>
+          </div>
+
+          <div class="relay-row">
+            <div>
+              <div class="relay-title">💡 Đèn quang hợp</div>
+              <div class="relay-state" id="stateLamp">Trạng thái: --</div>
+            </div>
+            <div class="flex-gap">
+              <button class="btn btn-sm" data-relay="lamp" data-state="true">Bật</button>
+              <button class="btn btn-danger btn-sm" data-relay="lamp" data-state="false">Tắt</button>
+            </div>
           </div>
         </div>
-        <p class="muted" id="modeHint"></p>
-        <div class="switch-row">
-          <div><strong>Bơm tưới</strong><div class="muted">Tự tắt sau
-            <input id="pumpDuration" type="number" min="0" max="3600" value="30" style="width:80px;display:inline-block;padding:2px 6px"> giây (0 = không tự tắt)</div></div>
-          <label class="switch"><input type="checkbox" data-target="pump"><span class="slider"></span></label>
-        </div>
-        <div class="switch-row">
-          <div><strong>Quạt</strong></div>
-          <label class="switch"><input type="checkbox" data-target="fan"><span class="slider"></span></label>
-        </div>
-        <div class="switch-row">
-          <div><strong>Đèn</strong></div>
-          <label class="switch"><input type="checkbox" data-target="lamp"><span class="slider"></span></label>
-        </div>
-      </div>
 
-      <div class="card">
-        <h2>Ngưỡng tự động (AUTO)</h2>
-        <form id="settingsForm">
-          <div class="form-grid">
-            <div class="field"><label>Đất tối thiểu (%) – bật bơm</label><input name="soilMin" type="number" step="0.1"></div>
-            <div class="field"><label>Đất tối đa (%) – tắt bơm</label><input name="soilMax" type="number" step="0.1"></div>
-            <div class="field"><label>Nhiệt tối đa (°C) – bật quạt</label><input name="tempMax" type="number" step="0.1"></div>
-            <div class="field"><label>Ánh sáng tối thiểu (lux) – bật đèn</label><input name="lightMin" type="number" step="1"></div>
-            <div class="field"><label>Nước tối thiểu (%) – khoá bơm</label><input name="waterMin" type="number" step="0.1"></div>
+        <div class="card">
+          <h2>⚙️ Ngưỡng tự động (AUTO)</h2>
+          <form id="settingsForm">
+            <div class="form-row">
+              <div class="field">
+                <label>Độ ẩm đất bật bơm (%)</label>
+                <input type="number" step="1" id="inSoilMin" required />
+              </div>
+              <div class="field">
+                <label>Độ ẩm đất tắt bơm (%)</label>
+                <input type="number" step="1" id="inSoilMax" required />
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="field">
+                <label>Nhiệt độ bật quạt (°C)</label>
+                <input type="number" step="0.5" id="inTempMax" required />
+              </div>
+              <div class="field">
+                <label>Ánh sáng bật đèn (lux)</label>
+                <input type="number" step="10" id="inLightMin" required />
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="field">
+                <label>Mực nước tối thiểu khóa bơm (%)</label>
+                <input type="number" step="1" id="inWaterMin" required />
+              </div>
+            </div>
+            <button type="submit" class="btn mt-12">Lưu &amp; Gửi xuống thiết bị</button>
+          </form>
+        </div>
+      </section>
+
+      <section class="card mt-16">
+        <h2>
+          <span>📈 Biểu đồ lịch sử môi trường</span>
+          <div class="flex-gap">
+            <button class="btn btn-secondary btn-sm range-btn" data-range="1h">1 giờ</button>
+            <button class="btn btn-sm range-btn" data-range="24h">24 giờ</button>
+            <button class="btn btn-secondary btn-sm range-btn" data-range="7d">7 ngày</button>
           </div>
-          <button type="submit">Lưu ngưỡng</button>
-        </form>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="row between">
-        <h2>Lịch sử</h2>
-        <div class="seg" id="rangeSeg">
-          <button data-range="1h" class="on">1 giờ</button>
-          <button data-range="24h">24 giờ</button>
-          <button data-range="7d">7 ngày</button>
+        </h2>
+        <div style="height:280px;position:relative;">
+          <canvas id="historyChart"></canvas>
         </div>
-      </div>
-      <div class="chart-box"><canvas id="chart"></canvas></div>
-    </div>
+      </section>
 
-    <div class="grid grid-2">
-      <div class="card">
-        <h2>Lịch tưới / hẹn giờ</h2>
-        <form id="scheduleForm" class="form-grid">
-          <div class="field"><label>Tên</label><input name="name" placeholder="Tưới sáng"></div>
-          <div class="field"><label>Thiết bị</label>
-            <select name="target"><option value="pump">Bơm</option><option value="fan">Quạt</option><option value="lamp">Đèn</option></select></div>
-          <div class="field"><label>Hành động</label>
-            <select name="action"><option value="ON">Bật</option><option value="OFF">Tắt</option></select></div>
-          <div class="field"><label>Giờ (HH:mm)</label><input name="runTime" type="time" required></div>
-          <div class="field"><label>Chạy (giây)</label><input name="durationSec" type="number" value="60" min="0" max="3600"></div>
-          <div class="field"><label>Thứ (1=T2 … 7=CN)</label><input name="daysOfWeek" value="1,2,3,4,5,6,7"></div>
-          <div class="field" style="align-self:end"><button type="submit">Thêm lịch</button></div>
-        </form>
-        <ul class="list" id="scheduleList"></ul>
-      </div>
+      <section class="grid grid-2 mt-16">
+        <div class="card">
+          <h2>⏰ Lịch tưới / Hẹn giờ</h2>
+          <form id="scheduleForm">
+            <div class="form-row">
+              <div class="field">
+                <label>Tên lịch</label>
+                <input id="schName" placeholder="Tưới sáng" />
+              </div>
+              <div class="field">
+                <label>Thiết bị</label>
+                <select id="schTarget">
+                  <option value="pump">Máy bơm</option>
+                  <option value="fan">Quạt</option>
+                  <option value="lamp">Đèn</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="field">
+                <label>Giờ chạy (HH:mm)</label>
+                <input id="schTime" type="time" value="06:30" required />
+              </div>
+              <div class="field">
+                <label>Thời lượng (giây)</label>
+                <input id="schDuration" type="number" min="0" max="3600" value="30" required />
+              </div>
+              <div class="field">
+                <label>Thứ (1=T2..7=CN)</label>
+                <input id="schDays" value="1,2,3,4,5,6,7" required />
+              </div>
+            </div>
+            <button type="submit" class="btn btn-sm">Thêm lịch hẹn</button>
+          </form>
 
-      <div class="card">
-        <h2>Cảnh báo</h2>
-        <ul class="list" id="alertList"></ul>
-      </div>
+          <div class="table-wrap mt-12">
+            <table>
+              <thead>
+                <tr><th>Lịch</th><th>Giờ</th><th>Thiết bị</th><th>Trạng thái</th><th></th></tr>
+              </thead>
+              <tbody id="scheduleList"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>🚨 Cảnh báo gần đây</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Mức</th><th>Nội dung</th><th>Thời gian</th><th></th></tr>
+              </thead>
+              <tbody id="alertList"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
     </div>
-  </div>
-</main>
-<script src="/js/farm.js"></script>
+  </main>
+
+  <script src="/js/common.js"></script>
+  <script src="/js/farm.js"></script>
 </body>
 </html>

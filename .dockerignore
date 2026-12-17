@@ -1,0 +1,12 @@
+.git
+.gitignore
+.idea
+.vscode
+.DS_Store
+.env
+.env.*
+target/
+tools/
+wokwi/
+*.md
+*.excalidraw

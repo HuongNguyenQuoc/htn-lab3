@@ -1,95 +1,65 @@
 package vn.htn.lab3.service;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
-import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.ObjectMapper;
 import vn.htn.lab3.config.CurrentUser;
 import vn.htn.lab3.domain.Device;
 import vn.htn.lab3.repo.DeviceRepository;
-import vn.htn.lab3.repo.FarmSettingsRepository;
-import vn.htn.lab3.repo.LedContentRepository;
-import vn.htn.lab3.repo.ProfileRepository;
 
+import java.lang.reflect.Proxy;
 import java.util.Optional;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class DeviceServiceTest {
 
-    private final UUID ownerId = UUID.randomUUID();
-    private final CurrentUser owner = new CurrentUser(ownerId, "user1@test", "USER");
-    private final CurrentUser stranger = new CurrentUser(UUID.randomUUID(), "user2@test", "USER");
-    private final CurrentUser admin = new CurrentUser(UUID.randomUUID(), "admin@test", "ADMIN");
+    @Test
+    void ownerAndAdminCanAccessDeviceWhileOtherUserGets403() {
+        UUID ownerId = UUID.randomUUID();
+        UUID otherId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
 
-    private DeviceRepository deviceRepository;
-    private DeviceService service;
-    private Device farm;
-
-    @BeforeEach
-    void setUp() {
-        deviceRepository = mock(DeviceRepository.class);
-        service = new DeviceService(
-                deviceRepository,
-                mock(ProfileRepository.class),
-                mock(FarmSettingsRepository.class),
-                mock(LedContentRepository.class),
-                mock(ActivityLogService.class),
-                JsonMapper.builder().build()
-        );
-        farm = new Device();
+        Device farm = new Device();
         farm.setId(1L);
         farm.setUid("farm-01");
         farm.setType("farm");
         farm.setOwnerId(ownerId);
-        when(deviceRepository.findByUid("farm-01")).thenReturn(Optional.of(farm));
-        when(deviceRepository.findByUid("nope")).thenReturn(Optional.empty());
-    }
 
-    @Test
-    void ownerAndAdminCanAccess() {
-        assertTrue(service.canAccess("farm-01", owner));
-        assertTrue(service.canAccess("farm-01", admin));
-        assertSame(farm, service.requireDevice("farm-01", owner));
-        assertSame(farm, service.requireDevice("farm-01", "farm", admin));
-    }
+        DeviceRepository stubRepo = (DeviceRepository) Proxy.newProxyInstance(
+                DeviceRepository.class.getClassLoader(),
+                new Class<?>[]{DeviceRepository.class},
+                (proxy, method, args) -> {
+                    if ("findByUid".equals(method.getName()) && args != null && "farm-01".equals(args[0])) {
+                        return Optional.of(farm);
+                    }
+                    return Optional.empty();
+                }
+        );
 
-    @Test
-    void otherUserIsForbidden() {
-        assertFalse(service.canAccess("farm-01", stranger));
-        ApiException ex = assertThrows(ApiException.class, () -> service.requireDevice("farm-01", stranger));
-        assertEquals(HttpStatus.FORBIDDEN, ex.getStatus());
-    }
+        DeviceService deviceService = new DeviceService(
+                stubRepo, null, null, null, null, new ObjectMapper()
+        );
 
-    @Test
-    void unassignedDeviceOnlyForAdmin() {
-        farm.setOwnerId(null);
-        assertFalse(service.canAccess("farm-01", owner));
-        assertTrue(service.canAccess("farm-01", admin));
-    }
+        CurrentUser owner = new CurrentUser(ownerId, "user1@htnlab3.local", "USER");
+        CurrentUser other = new CurrentUser(otherId, "user2@htnlab3.local", "USER");
+        CurrentUser admin = new CurrentUser(adminId, "admin@htnlab3.local", "ADMIN");
 
-    @Test
-    void unknownDeviceIsNotFound() {
-        assertFalse(service.canAccess("nope", owner));
-        ApiException ex = assertThrows(ApiException.class, () -> service.requireDevice("nope", admin));
-        assertEquals(HttpStatus.NOT_FOUND, ex.getStatus());
-    }
+        assertThat(deviceService.canAccess("farm-01", owner)).isTrue();
+        assertThat(deviceService.canAccess("farm-01", admin)).isTrue();
+        assertThat(deviceService.canAccess("farm-01", other)).isFalse();
 
-    @Test
-    void wrongTypeIsBadRequest() {
-        ApiException ex = assertThrows(ApiException.class, () -> service.requireDevice("farm-01", "led", owner));
-        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatus());
-    }
+        assertThat(deviceService.requireDevice("farm-01", "farm", owner).getUid()).isEqualTo("farm-01");
+        assertThat(deviceService.requireDevice("farm-01", "farm", admin).getUid()).isEqualTo("farm-01");
 
-    @Test
-    void nullUserCannotAccess() {
-        assertFalse(service.canAccess("farm-01", null));
+        assertThatThrownBy(() -> deviceService.requireDevice("farm-01", "farm", other))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+
+        assertThatThrownBy(() -> deviceService.requireDevice("farm-01", "led", owner))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
     }
 }

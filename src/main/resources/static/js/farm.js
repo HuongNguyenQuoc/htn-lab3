@@ -1,244 +1,269 @@
-(async () => {
-  const user = await App.requireLogin();
-  const rt = App.realtime();
-  let uid = null;
-  let unsubscribe = null;
-  let range = '1h';
-  let chart = null;
-  let settings = null;
-  const $ = id => document.getElementById(id);
+let farmDevices = [];
+let currentUid = null;
+let currentRange = '24h';
+let stompClient = null;
+let historyChart = null;
+let currentSettings = null;
 
-  const farms = await App.api('/api/devices?type=farm');
-  if (farms.length === 0) {
-    $('noFarm').classList.remove('hidden');
-    $('farmContent').classList.add('hidden');
-    $('editInfoBtn').classList.add('hidden');
+document.addEventListener('DOMContentLoaded', async () => {
+  const me = await requireAuth('farm');
+  if (!me) return;
+
+  farmDevices = await apiFetch('/api/devices?type=farm');
+  const select = document.getElementById('farmSelect');
+  if (!farmDevices.length) {
+    document.getElementById('emptyState').style.display = 'block';
+    document.getElementById('farmSubtitle').textContent = 'Chưa có thiết bị nông trại';
     return;
   }
-  $('farmSelect').innerHTML = farms.map(f =>
-    `<option value="${App.esc(f.uid)}">${App.esc(f.name)} (${App.esc(f.uid)})</option>`).join('');
-  $('farmSelect').onchange = () => selectFarm($('farmSelect').value);
 
-  // ---------- Rendering ----------
-  function setOnline(online, lastSeen) {
-    const b = $('onlineBadge');
-    b.textContent = online ? 'online' : 'offline';
-    b.className = 'badge ' + (online ? 'online' : 'offline');
-    $('lastSeen').textContent = lastSeen ? 'Lần cuối: ' + App.fmtTime(lastSeen) : '';
+  document.getElementById('farmContent').style.display = 'block';
+  select.innerHTML = farmDevices
+    .map((d) => `<option value="${escapeHtml(d.uid)}">${escapeHtml(d.name)} (${escapeHtml(d.uid)})</option>`)
+    .join('');
+
+  select.addEventListener('change', () => selectFarm(select.value));
+  bindActions();
+  await selectFarm(farmDevices[0].uid);
+});
+
+async function selectFarm(uid) {
+  currentUid = uid;
+  if (stompClient) {
+    await stompClient.deactivate();
+    stompClient = null;
   }
+  await Promise.all([loadLatest(), loadHistory(currentRange), loadSchedules(), loadAlerts()]);
+  stompClient = await connectDeviceStomp(uid, handleRealtimeEvent);
+}
 
-  function setStat(key, value, digits, bad) {
-    const el = $('st-' + key);
-    el.querySelector('.value span').textContent = value == null ? '—' : Number(value).toFixed(digits);
-    el.classList.toggle('bad', !!bad);
+function handleRealtimeEvent(evt) {
+  if (evt.uid !== currentUid) return;
+  if (evt.type === 'telemetry') {
+    renderTelemetry(evt.data);
+    setOnline(true);
+  } else if (evt.type === 'status') {
+    setOnline(!!evt.data?.online);
+  } else if (evt.type === 'alert') {
+    showToast('Cảnh báo mới: ' + evt.data?.message, 'error');
+    loadAlerts();
   }
+}
 
-  function renderTelemetry(t) {
-    if (!t) return;
-    const s = settings || {};
-    setStat('temp', t.temp, 1, t.temp != null && t.temp > s.tempMax);
-    setStat('hum', t.hum, 0);
-    setStat('lux', t.lux, 0);
-    setStat('soil', t.soil, 0, t.soil != null && t.soil < s.soilMin);
-    setStat('water', t.water, 0, t.water != null && t.water < s.waterMin);
-    document.querySelectorAll('input[data-target]').forEach(inp => { inp.checked = !!t[inp.dataset.target]; });
-    renderMode(t.mode);
+async function loadLatest() {
+  const data = await apiFetch(`/api/farm/${currentUid}/latest`);
+  document.getElementById('farmSubtitle').textContent = `${data.name} — ${data.location || 'Chưa đặt vị trí'}`;
+  setOnline(data.online);
+  currentSettings = data.settings;
+  if (data.settings) {
+    renderSettings(data.settings);
+    renderMode(data.settings.mode);
   }
-
-  function renderMode(mode) {
-    document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
-    $('modeHint').textContent = mode === 'AUTO'
-      ? 'AUTO: thiết bị tự bật/tắt theo ngưỡng. Bấm công tắc sẽ chuyển sang MANUAL.'
-      : 'MANUAL: bạn điều khiển trực tiếp. Bơm vẫn bị khoá khi bồn cạn nước.';
+  if (data.telemetry) {
+    renderTelemetry(data.telemetry);
   }
+}
 
-  function renderSettings(s) {
-    settings = s;
-    const f = $('settingsForm');
-    for (const k of ['soilMin', 'soilMax', 'tempMax', 'lightMin', 'waterMin']) f[k].value = s[k];
-    renderMode(s.mode);
-  }
+function setOnline(online) {
+  const badge = document.getElementById('onlineBadge');
+  badge.className = 'badge ' + (online ? 'badge-online' : 'badge-offline');
+  badge.textContent = online ? '● Trực tuyến' : '● Ngoại tuyến';
+}
 
-  function initChart() {
-    chart = new Chart($('chart'), {
-      type: 'line',
-      data: { labels: [], datasets: [
-        { label: 'Nhiệt độ (°C)', data: [], borderColor: '#c0392b', yAxisID: 'y', pointRadius: 0, tension: .3 },
-        { label: 'Độ ẩm KK (%)', data: [], borderColor: '#2874a6', yAxisID: 'y', pointRadius: 0, tension: .3 },
-        { label: 'Độ ẩm đất (%)', data: [], borderColor: '#7d5a2f', yAxisID: 'y', pointRadius: 0, tension: .3 },
-        { label: 'Mực nước (%)', data: [], borderColor: '#17a589', yAxisID: 'y', pointRadius: 0, tension: .3 },
-        { label: 'Ánh sáng (lux)', data: [], borderColor: '#d4ac0d', yAxisID: 'y2', pointRadius: 0, tension: .3 }
-      ] },
-      options: {
-        responsive: true, maintainAspectRatio: false, animation: false,
-        interaction: { mode: 'index', intersect: false },
-        scales: {
-          x: { ticks: { maxTicksLimit: 8 } },
-          y: { position: 'left', title: { display: true, text: '°C / %' } },
-          y2: { position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'lux' } }
-        }
+function renderMode(mode) {
+  const badge = document.getElementById('modeBadge');
+  badge.textContent = mode;
+  badge.className = 'badge ' + (mode === 'AUTO' ? 'badge-info' : 'badge-warn');
+}
+
+function renderTelemetry(t) {
+  document.getElementById('valTemp').textContent = t.temp != null ? `${t.temp.toFixed(1)} °C` : '-- °C';
+  document.getElementById('valHum').textContent = t.hum != null ? `${t.hum.toFixed(1)} %` : '-- %';
+  document.getElementById('valLux').textContent = t.lux != null ? `${Math.round(t.lux)} lux` : '-- lux';
+  document.getElementById('valSoil').textContent = t.soil != null ? `${t.soil.toFixed(0)} %` : '-- %';
+  document.getElementById('valWater').textContent = t.water != null ? `${t.water.toFixed(0)} %` : '-- %';
+  document.getElementById('subLastSeen').textContent = 'Cập nhật: ' + formatTime(t.ts);
+
+  document.getElementById('barSoil').style.width = `${Math.max(0, Math.min(100, t.soil ?? 0))}%`;
+  const waterPct = Math.max(0, Math.min(100, t.water ?? 0));
+  const barWater = document.getElementById('barWater');
+  barWater.style.width = `${waterPct}%`;
+  const lowWater = currentSettings && t.water != null && t.water < currentSettings.waterMin;
+  barWater.style.background = lowWater ? '#ef4444' : '#38bdf8';
+
+  document.getElementById('statePump').textContent = 'Trạng thái: ' + (t.pump ? 'ĐANG BẬT' : 'Đang tắt');
+  document.getElementById('stateFan').textContent = 'Trạng thái: ' + (t.fan ? 'ĐANG BẬT' : 'Đang tắt');
+  document.getElementById('stateLamp').textContent = 'Trạng thái: ' + (t.lamp ? 'ĐANG BẬT' : 'Đang tắt');
+  if (t.mode) renderMode(t.mode);
+}
+
+function renderSettings(s) {
+  document.getElementById('inSoilMin').value = s.soilMin;
+  document.getElementById('inSoilMax').value = s.soilMax;
+  document.getElementById('inTempMax').value = s.tempMax;
+  document.getElementById('inLightMin').value = s.lightMin;
+  document.getElementById('inWaterMin').value = s.waterMin;
+}
+
+async function loadHistory(range) {
+  currentRange = range;
+  document.querySelectorAll('.range-btn').forEach((b) => {
+    b.className = 'btn btn-sm range-btn ' + (b.dataset.range === range ? '' : 'btn-secondary');
+  });
+  const rows = await apiFetch(`/api/farm/${currentUid}/history?range=${range}`);
+  const labels = rows.map((r) => new Date(r.ts).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }));
+  const ctx = document.getElementById('historyChart').getContext('2d');
+  if (historyChart) historyChart.destroy();
+  historyChart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [
+        { label: 'Nhiệt độ (°C)', data: rows.map((r) => r.temp), borderColor: '#f59e0b', tension: 0.25 },
+        { label: 'Độ ẩm đất (%)', data: rows.map((r) => r.soil), borderColor: '#10b981', tension: 0.25 },
+        { label: 'Mực nước (%)', data: rows.map((r) => r.water), borderColor: '#38bdf8', tension: 0.25 }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { labels: { color: '#e2e8f0' } } },
+      scales: {
+        x: { ticks: { color: '#94a3b8', maxTicksLimit: 10 }, grid: { color: '#1f2937' } },
+        y: { ticks: { color: '#94a3b8' }, grid: { color: '#1f2937' } }
       }
-    });
-  }
-
-  function label(ts) {
-    const d = new Date(ts);
-    return range === '7d'
-      ? d.toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
-      : d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: range === '1h' ? '2-digit' : undefined });
-  }
-
-  function pushPoint(t) {
-    chart.data.labels.push(label(t.ts));
-    [t.temp, t.hum, t.soil, t.water, t.lux].forEach((v, i) => chart.data.datasets[i].data.push(v));
-  }
-
-  async function loadHistory() {
-    let rows = await App.api(`/api/farm/${uid}/history?range=${range}`);
-    // Keep the chart light: at most ~400 points.
-    const step = Math.ceil(rows.length / 400) || 1;
-    rows = rows.filter((_, i) => i % step === 0);
-    chart.data.labels = [];
-    chart.data.datasets.forEach(d => { d.data = []; });
-    rows.forEach(pushPoint);
-    chart.update();
-  }
-
-  async function loadSchedules() {
-    const list = await App.api(`/api/farm/${uid}/schedules`);
-    const names = { pump: 'Bơm', fan: 'Quạt', lamp: 'Đèn' };
-    $('scheduleList').innerHTML = list.length === 0 ? '<li class="muted">Chưa có lịch</li>' : list.map(s => `
-      <li>
-        <div class="spacer"><strong>${App.esc(s.runTime)}</strong> – ${App.esc(s.name)}<br>
-          <span class="muted">${names[s.target]} ${s.action === 'ON' ? 'BẬT' : 'TẮT'}${s.durationSec ? ' ' + s.durationSec + 's' : ''} · thứ ${App.esc(s.daysOfWeek)}</span></div>
-        <label class="switch"><input type="checkbox" data-sid="${s.id}" ${s.enabled ? 'checked' : ''}><span class="slider"></span></label>
-        <button class="small danger" data-del="${s.id}">Xoá</button>
-      </li>`).join('');
-  }
-
-  function alertItem(a) {
-    return `<li class="${a.acknowledged ? 'acked' : ''}" data-aid="${a.id}">
-      <span class="badge ${a.level}">${a.level}</span>
-      <div class="spacer">${App.esc(a.message)}<br><span class="muted">${App.fmtTime(a.createdAt)}</span></div>
-      ${a.acknowledged ? '' : `<button class="small secondary" data-ack="${a.id}">Đã xem</button>`}
-    </li>`;
-  }
-
-  async function loadAlerts() {
-    const list = await App.api(`/api/farm/${uid}/alerts`);
-    $('alertList').innerHTML = list.length === 0 ? '<li class="muted">Không có cảnh báo</li>' : list.map(alertItem).join('');
-  }
-
-  // ---------- Select device ----------
-  async function selectFarm(newUid) {
-    uid = newUid;
-    if (unsubscribe) unsubscribe();
-    const latest = await App.api(`/api/farm/${uid}/latest`);
-    renderSettings(latest.settings);
-    renderTelemetry(latest.telemetry);
-    setOnline(latest.online, latest.lastSeen);
-    $('location').textContent = latest.location || '';
-    await Promise.all([loadHistory(), loadSchedules(), loadAlerts()]);
-
-    unsubscribe = rt.subscribe(uid, ev => {
-      if (ev.type === 'telemetry') {
-        renderTelemetry(ev.data);
-        setOnline(true, ev.data.ts);
-        pushPoint(ev.data);
-        chart.update();
-      } else if (ev.type === 'status') {
-        setOnline(ev.data.online, ev.data.lastSeen);
-      } else if (ev.type === 'alert') {
-        const list = $('alertList');
-        if (list.querySelector('.muted')) list.innerHTML = '';
-        list.insertAdjacentHTML('afterbegin', alertItem(ev.data));
-        App.toast('Cảnh báo: ' + ev.data.message, ev.data.level === 'CRITICAL');
-      }
-    });
-  }
-
-  // ---------- Events ----------
-  document.querySelectorAll('input[data-target]').forEach(inp => {
-    inp.onchange = App.safe(async () => {
-      const body = { target: inp.dataset.target, state: inp.checked };
-      if (inp.dataset.target === 'pump' && inp.checked) body.duration = Number($('pumpDuration').value) || 0;
-      try {
-        await App.api(`/api/farm/${uid}/control`, { method: 'POST', body });
-        renderMode('MANUAL');
-        App.toast('Đã gửi lệnh ' + (inp.checked ? 'BẬT ' : 'TẮT ') + inp.dataset.target);
-      } catch (e) { inp.checked = !inp.checked; throw e; }
-    });
-  });
-
-  document.querySelectorAll('#modeSeg button').forEach(b => {
-    b.onclick = App.safe(async () => {
-      const s = await App.api(`/api/farm/${uid}/mode`, { method: 'PUT', body: { mode: b.dataset.mode } });
-      renderSettings(s);
-      App.toast('Đã chuyển sang ' + s.mode);
-    });
-  });
-
-  document.querySelectorAll('#rangeSeg button').forEach(b => {
-    b.onclick = App.safe(async () => {
-      range = b.dataset.range;
-      document.querySelectorAll('#rangeSeg button').forEach(x => x.classList.toggle('on', x === b));
-      await loadHistory();
-    });
-  });
-
-  $('settingsForm').onsubmit = App.safe(async e => {
-    e.preventDefault();
-    const f = e.target;
-    const body = {};
-    for (const k of ['soilMin', 'soilMax', 'tempMax', 'lightMin', 'waterMin']) body[k] = Number(f[k].value);
-    renderSettings(await App.api(`/api/farm/${uid}/settings`, { method: 'PUT', body }));
-    App.toast('Đã lưu ngưỡng và gửi xuống thiết bị');
-  });
-
-  $('scheduleForm').onsubmit = App.safe(async e => {
-    e.preventDefault();
-    const f = e.target;
-    await App.api(`/api/farm/${uid}/schedules`, { method: 'POST', body: {
-      name: f.name.value, target: f.target.value, action: f.action.value, runTime: f.runTime.value,
-      durationSec: Number(f.durationSec.value) || 0, daysOfWeek: f.daysOfWeek.value, enabled: true
-    } });
-    f.name.value = '';
-    await loadSchedules();
-    App.toast('Đã thêm lịch');
-  });
-
-  $('scheduleList').onclick = App.safe(async e => {
-    const del = e.target.dataset.del;
-    if (del && confirm('Xoá lịch này?')) {
-      await App.api(`/api/farm/${uid}/schedules/${del}`, { method: 'DELETE' });
-      await loadSchedules();
     }
   });
-  $('scheduleList').onchange = App.safe(async e => {
-    const sid = e.target.dataset.sid;
-    if (sid) await App.api(`/api/farm/${uid}/schedules/${sid}`, { method: 'PUT', body: { enabled: e.target.checked } });
+}
+
+async function loadSchedules() {
+  const list = await apiFetch(`/api/farm/${currentUid}/schedules`);
+  const tbody = document.getElementById('scheduleList');
+  if (!list.length) {
+    tbody.innerHTML = '<tr><td colspan="5" class="muted">Chưa có lịch hẹn nào</td></tr>';
+    return;
+  }
+  tbody.innerHTML = list.map((s) => `
+    <tr>
+      <td>${escapeHtml(s.name)}</td>
+      <td>${escapeHtml(s.runTime)} (${s.durationSec}s)</td>
+      <td>${escapeHtml(s.target)} ${escapeHtml(s.action)}</td>
+      <td>
+        <button class="btn btn-sm ${s.enabled ? '' : 'btn-secondary'}" onclick="toggleSchedule(${s.id}, ${!s.enabled})">
+          ${s.enabled ? 'Đang bật' : 'Tạm tắt'}
+        </button>
+      </td>
+      <td><button class="btn btn-danger btn-sm" onclick="deleteSchedule(${s.id})">Xóa</button></td>
+    </tr>
+  `).join('');
+}
+
+async function loadAlerts() {
+  const list = await apiFetch(`/api/farm/${currentUid}/alerts`);
+  const tbody = document.getElementById('alertList');
+  if (!list.length) {
+    tbody.innerHTML = '<tr><td colspan="4" class="muted">Không có cảnh báo nào</td></tr>';
+    return;
+  }
+  tbody.innerHTML = list.map((a) => {
+    const cls = a.level === 'CRITICAL' ? 'badge-danger' : a.level === 'WARN' ? 'badge-warn' : 'badge-info';
+    return `
+      <tr>
+        <td><span class="badge ${cls}">${escapeHtml(a.level)}</span></td>
+        <td>${escapeHtml(a.message)}</td>
+        <td>${formatTime(a.createdAt)}</td>
+        <td>${a.acknowledged ? '<span class="muted">Đã xem</span>' : `<button class="btn btn-secondary btn-sm" onclick="ackAlert(${a.id})">Xác nhận</button>`}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function bindActions() {
+  document.getElementById('btnModeAuto').addEventListener('click', () => changeMode('AUTO'));
+  document.getElementById('btnModeManual').addEventListener('click', () => changeMode('MANUAL'));
+
+  document.querySelectorAll('[data-relay]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        const body = {
+          target: btn.dataset.relay,
+          state: btn.dataset.state === 'true',
+          duration: btn.dataset.duration ? Number(btn.dataset.duration) : 0
+        };
+        await apiFetch(`/api/farm/${currentUid}/control`, { method: 'POST', body: JSON.stringify(body) });
+        renderMode('MANUAL');
+        showToast('Đã gửi lệnh điều khiển xuống thiết bị');
+      } catch (e) {
+        showToast(e.message, 'error');
+      }
+    });
   });
 
-  $('alertList').onclick = App.safe(async e => {
-    const id = e.target.dataset.ack;
-    if (!id) return;
-    const a = await App.api(`/api/farm/${uid}/alerts/${id}/ack`, { method: 'PUT' });
-    e.target.closest('li').outerHTML = alertItem(a);
+  document.getElementById('settingsForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      const body = {
+        soilMin: Number(document.getElementById('inSoilMin').value),
+        soilMax: Number(document.getElementById('inSoilMax').value),
+        tempMax: Number(document.getElementById('inTempMax').value),
+        lightMin: Number(document.getElementById('inLightMin').value),
+        waterMin: Number(document.getElementById('inWaterMin').value)
+      };
+      currentSettings = await apiFetch(`/api/farm/${currentUid}/settings`, { method: 'PUT', body: JSON.stringify(body) });
+      showToast('Đã lưu và đẩy ngưỡng mới qua MQTT');
+    } catch (e) {
+      showToast(e.message, 'error');
+    }
   });
 
-  $('editInfoBtn').onclick = App.safe(async () => {
-    const cur = farms.find(f => f.uid === uid);
-    const name = prompt('Tên nông trại:', cur.name);
-    if (name === null) return;
-    const loc = prompt('Vị trí:', cur.location);
-    if (loc === null) return;
-    const d = await App.api(`/api/devices/${uid}`, { method: 'PUT', body: { name, location: loc } });
-    Object.assign(cur, d);
-    $('farmSelect').selectedOptions[0].textContent = `${d.name} (${d.uid})`;
-    $('location').textContent = d.location;
-    App.toast('Đã cập nhật');
+  document.querySelectorAll('.range-btn').forEach((b) => {
+    b.addEventListener('click', () => loadHistory(b.dataset.range));
   });
 
-  initChart();
-  await selectFarm(farms[0].uid);
-})().catch(e => { if (e.message !== 'not logged in' && e.message !== 'forbidden') App.toast(e.message, true); });
+  document.getElementById('scheduleForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      const body = {
+        name: document.getElementById('schName').value.trim(),
+        target: document.getElementById('schTarget').value,
+        action: 'ON',
+        runTime: document.getElementById('schTime').value,
+        durationSec: Number(document.getElementById('schDuration').value),
+        daysOfWeek: document.getElementById('schDays').value.trim(),
+        enabled: true
+      };
+      await apiFetch(`/api/farm/${currentUid}/schedules`, { method: 'POST', body: JSON.stringify(body) });
+      document.getElementById('schName').value = '';
+      showToast('Đã thêm lịch hẹn');
+      await loadSchedules();
+    } catch (e) {
+      showToast(e.message, 'error');
+    }
+  });
+}
+
+async function changeMode(mode) {
+  try {
+    currentSettings = await apiFetch(`/api/farm/${currentUid}/mode`, { method: 'PUT', body: JSON.stringify({ mode }) });
+    renderMode(mode);
+    showToast('Đã chuyển sang chế độ ' + mode);
+  } catch (e) {
+    showToast(e.message, 'error');
+  }
+}
+
+window.toggleSchedule = async (id, enabled) => {
+  await apiFetch(`/api/farm/${currentUid}/schedules/${id}`, { method: 'PUT', body: JSON.stringify({ enabled }) });
+  await loadSchedules();
+};
+
+window.deleteSchedule = async (id) => {
+  await apiFetch(`/api/farm/${currentUid}/schedules/${id}`, { method: 'DELETE' });
+  showToast('Đã xóa lịch hẹn');
+  await loadSchedules();
+};
+
+window.ackAlert = async (id) => {
+  await apiFetch(`/api/farm/${currentUid}/alerts/${id}/ack`, { method: 'PUT' });
+  await loadAlerts();
+};

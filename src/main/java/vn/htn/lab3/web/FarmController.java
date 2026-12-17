@@ -1,23 +1,15 @@
 package vn.htn.lab3.web;
 
-import org.springframework.http.HttpStatus;
-import org.springframework.security.core.Authentication;
-import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.ResponseStatus;
-import org.springframework.web.bind.annotation.RestController;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.*;
 import vn.htn.lab3.config.CurrentUser;
 import vn.htn.lab3.domain.Alert;
 import vn.htn.lab3.domain.FarmSettings;
 import vn.htn.lab3.domain.Schedule;
 import vn.htn.lab3.domain.Telemetry;
-import vn.htn.lab3.service.ApiException;
 import vn.htn.lab3.service.FarmService;
 
 import java.util.List;
@@ -27,95 +19,112 @@ import java.util.Map;
 @RequestMapping("/api/farm/{uid}")
 public class FarmController {
 
-    private final FarmService farmService;
+    private final FarmService farm;
 
-    public FarmController(FarmService farmService) {
-        this.farmService = farmService;
+    public FarmController(FarmService farm) {
+        this.farm = farm;
     }
 
-    public record ControlRequest(String target, Boolean state, Integer duration) {
-    }
-
-    public record ModeRequest(String mode) {
-    }
-
-    public record SettingsRequest(Double soilMin, Double soilMax, Double tempMax, Double lightMin, Double waterMin) {
-    }
-
-    public record ScheduleRequest(String name, String target, String action, String runTime,
-                                  String daysOfWeek, Integer durationSec, Boolean enabled) {
-    }
-
-    public record ToggleRequest(Boolean enabled) {
-    }
+    public record ControlBody(@NotBlank String target, boolean state, Integer duration) {}
+    public record ModeBody(@NotBlank String mode) {}
+    public record SettingsBody(double soilMin, double soilMax, double tempMax, double lightMin, double waterMin) {}
+    public record ScheduleBody(
+            String name,
+            @NotBlank String target,
+            String action,
+            @NotBlank String runTime,
+            String daysOfWeek,
+            int durationSec,
+            Boolean enabled
+    ) {}
+    public record ToggleBody(boolean enabled) {}
 
     @GetMapping("/latest")
-    public FarmService.FarmLatestView latest(@PathVariable String uid, Authentication auth) {
-        return farmService.getLatest(uid, CurrentUser.from(auth));
+    public FarmService.FarmLatestView latest(@AuthenticationPrincipal Jwt jwt, @PathVariable String uid) {
+        return farm.getLatest(uid, CurrentUser.from(jwt));
     }
 
     @GetMapping("/history")
-    public List<Telemetry> history(@PathVariable String uid,
-                                   @RequestParam(defaultValue = "24h") String range,
-                                   Authentication auth) {
-        return farmService.getHistory(uid, range, CurrentUser.from(auth));
+    public List<Telemetry> history(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String uid,
+            @RequestParam(defaultValue = "24h") String range
+    ) {
+        return farm.getHistory(uid, range, CurrentUser.from(jwt));
     }
 
     @PostMapping("/control")
-    public Map<String, Object> control(@PathVariable String uid, @RequestBody ControlRequest req, Authentication auth) {
-        if (req.state() == null) {
-            throw ApiException.badRequest("Thiếu trường 'state' (true/false)");
-        }
-        return farmService.sendControl(uid, req.target(), req.state(), req.duration(), CurrentUser.from(auth));
+    public Map<String, Object> control(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String uid,
+            @Valid @RequestBody ControlBody body
+    ) {
+        return farm.sendControl(uid, body.target(), body.state(), body.duration(), CurrentUser.from(jwt));
     }
 
     @PutMapping("/mode")
-    public FarmSettings mode(@PathVariable String uid, @RequestBody ModeRequest req, Authentication auth) {
-        return farmService.setMode(uid, req.mode(), CurrentUser.from(auth));
+    public FarmSettings mode(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String uid,
+            @Valid @RequestBody ModeBody body
+    ) {
+        return farm.setMode(uid, body.mode(), CurrentUser.from(jwt));
     }
 
     @PutMapping("/settings")
-    public FarmSettings settings(@PathVariable String uid, @RequestBody SettingsRequest req, Authentication auth) {
-        if (req.soilMin() == null || req.soilMax() == null || req.tempMax() == null
-                || req.lightMin() == null || req.waterMin() == null) {
-            throw ApiException.badRequest("Cần đủ 5 ngưỡng: soilMin, soilMax, tempMax, lightMin, waterMin");
-        }
-        return farmService.updateSettings(uid, req.soilMin(), req.soilMax(), req.tempMax(),
-                req.lightMin(), req.waterMin(), CurrentUser.from(auth));
+    public FarmSettings settings(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String uid,
+            @RequestBody SettingsBody body
+    ) {
+        return farm.updateSettings(uid, body.soilMin(), body.soilMax(), body.tempMax(), body.lightMin(), body.waterMin(), CurrentUser.from(jwt));
     }
 
     @GetMapping("/schedules")
-    public List<Schedule> schedules(@PathVariable String uid, Authentication auth) {
-        return farmService.listSchedules(uid, CurrentUser.from(auth));
+    public List<Schedule> listSchedules(@AuthenticationPrincipal Jwt jwt, @PathVariable String uid) {
+        return farm.listSchedules(uid, CurrentUser.from(jwt));
     }
 
     @PostMapping("/schedules")
-    @ResponseStatus(HttpStatus.CREATED)
-    public Schedule createSchedule(@PathVariable String uid, @RequestBody ScheduleRequest req, Authentication auth) {
-        return farmService.createSchedule(uid, req.name(), req.target(), req.action(), req.runTime(),
-                req.daysOfWeek(), req.durationSec() == null ? 30 : req.durationSec(),
-                req.enabled() == null || req.enabled(), CurrentUser.from(auth));
+    public Schedule createSchedule(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String uid,
+            @Valid @RequestBody ScheduleBody body
+    ) {
+        boolean isEnabled = body.enabled() == null || body.enabled();
+        return farm.createSchedule(uid, body.name(), body.target(), body.action(), body.runTime(), body.daysOfWeek(), body.durationSec(), isEnabled, CurrentUser.from(jwt));
     }
 
-    @PutMapping("/schedules/{id}")
-    public Schedule toggleSchedule(@PathVariable String uid, @PathVariable Long id,
-                                   @RequestBody ToggleRequest req, Authentication auth) {
-        return farmService.toggleSchedule(uid, id, req.enabled() == null || req.enabled(), CurrentUser.from(auth));
+    @PutMapping("/schedules/{scheduleId}")
+    public Schedule toggleSchedule(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String uid,
+            @PathVariable Long scheduleId,
+            @RequestBody ToggleBody body
+    ) {
+        return farm.toggleSchedule(uid, scheduleId, body.enabled(), CurrentUser.from(jwt));
     }
 
-    @DeleteMapping("/schedules/{id}")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void deleteSchedule(@PathVariable String uid, @PathVariable Long id, Authentication auth) {
-        farmService.deleteSchedule(uid, id, CurrentUser.from(auth));
+    @DeleteMapping("/schedules/{scheduleId}")
+    public void deleteSchedule(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String uid,
+            @PathVariable Long scheduleId
+    ) {
+        farm.deleteSchedule(uid, scheduleId, CurrentUser.from(jwt));
     }
 
     @GetMapping("/alerts")
-    public List<Alert> alerts(@PathVariable String uid, Authentication auth) {
-        return farmService.listAlerts(uid, CurrentUser.from(auth));
+    public List<Alert> listAlerts(@AuthenticationPrincipal Jwt jwt, @PathVariable String uid) {
+        return farm.listAlerts(uid, CurrentUser.from(jwt));
     }
 
-    @PutMapping("/alerts/{id}/ack")
-    public Alert ack(@PathVariable String uid, @PathVariable Long id, Authentication auth) {
-        return farmService.acknowledgeAlert(uid, id, CurrentUser.from(auth));
+    @PutMapping("/alerts/{alertId}/ack")
+    public Alert acknowledgeAlert(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String uid,
+            @PathVariable Long alertId
+    ) {
+        return farm.acknowledgeAlert(uid, alertId, CurrentUser.from(jwt));
     }
 }

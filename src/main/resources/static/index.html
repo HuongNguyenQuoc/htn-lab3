@@ -1,58 +1,45 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Đăng nhập – HTN Lab3 IoT</title>
-  <link rel="stylesheet" href="/css/app.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Đăng nhập — Lab3 IoT</title>
+  <link rel="stylesheet" href="/css/style.css" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="/js/common.js"></script>
 </head>
 <body>
-<div class="login-wrap">
-  <div class="card login-card">
-    <h1>HTN Lab3 IoT</h1>
-    <p class="muted">Nông trại thông minh &amp; Bảng LED quảng cáo</p>
-    <form id="loginForm">
-      <div class="field">
-        <label for="email">Email</label>
-        <input id="email" type="email" autocomplete="username" required>
-      </div>
-      <div class="field">
-        <label for="password">Mật khẩu</label>
-        <input id="password" type="password" autocomplete="current-password" required>
-      </div>
-      <p class="error" id="err"></p>
-      <button type="submit" style="width:100%">Đăng nhập</button>
-    </form>
-    <p class="muted" style="margin-top:14px">Tài khoản do quản trị viên cấp. Không có đăng ký công khai.</p>
-  </div>
-</div>
-<script>
-  (async () => {
-    // Already logged in? Go to home page.
-    try {
-      await App.init();
-      const { data } = await (await App.init()).auth.getSession();
-      if (data.session) location.href = App.homeFor(await App.loadMe());
-    } catch (e) { /* stay on login */ }
-  })();
+  <div class="login-shell">
+    <div class="login-card">
+      <h1>🌱 Lab3 IoT Dashboard</h1>
+      <p>Hệ thống Quản lý Nông trại thông minh &amp; Bảng LED quảng cáo</p>
 
-  document.getElementById('loginForm').onsubmit = async (e) => {
-    e.preventDefault();
-    const err = document.getElementById('err');
-    err.textContent = '';
-    try {
-      const me = await App.login(
-        document.getElementById('email').value.trim(),
-        document.getElementById('password').value
-      );
-      location.href = App.homeFor(me);
-    } catch (ex) {
-      err.textContent = ex.message === 'Invalid login credentials'
-        ? 'Sai email hoặc mật khẩu' : ex.message;
-    }
-  };
-</script>
+      <form id="loginForm">
+        <div class="field">
+          <label for="email">Email</label>
+          <input id="email" type="email" required placeholder="user1@htnlab3.local" autocomplete="username" />
+        </div>
+        <div class="field mt-12">
+          <label for="password">Mật khẩu</label>
+          <input id="password" type="password" required placeholder="Nhập mật khẩu..." autocomplete="current-password" />
+        </div>
+        <button id="btnLogin" type="submit" class="btn mt-16" style="width:100%;">Đăng nhập</button>
+      </form>
+
+      <div id="loginError" class="muted mt-12" style="color:#f87171;"></div>
+
+      <div class="demo-box">
+        <strong>Tài khoản demo (bấm để điền nhanh):</strong>
+        <div class="flex-gap mt-12">
+          <button type="button" class="btn btn-secondary btn-sm" data-fill="admin@htnlab3.local" data-pass="Admin123456!">Admin</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-fill="user1@htnlab3.local" data-pass="User123456!">User 1 (Farm + LED)</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-fill="user2@htnlab3.local" data-pass="User123456!">User 2 (LED 02)</button>
+        </div>
+        <div class="mt-12" id="mqttInfo">Đang kiểm tra kết nối server...</div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/common.js"></script>
+  <script src="/js/login.js"></script>
 </body>
 </html>

@@ -1,60 +1,128 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Quản trị – HTN Lab3 IoT</title>
-  <link rel="stylesheet" href="/css/app.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Quản trị hệ thống — Lab3 IoT</title>
+  <link rel="stylesheet" href="/css/style.css" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="/js/common.js"></script>
 </head>
 <body>
-<main>
-  <div class="card">
-    <h2>Người dùng</h2>
-    <form id="userForm" class="form-grid">
-      <div class="field"><label>Email</label><input name="email" type="email" required></div>
-      <div class="field"><label>Mật khẩu (≥ 6 ký tự)</label><input name="password" type="text" minlength="6" required></div>
-      <div class="field"><label>Họ tên</label><input name="fullName"></div>
-      <div class="field"><label>Vai trò</label><select name="role"><option value="USER">USER</option><option value="ADMIN">ADMIN</option></select></div>
-      <div class="field" style="align-self:end"><button type="submit">Tạo tài khoản</button></div>
-    </form>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Email</th><th>Họ tên</th><th>Vai trò</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
-        <tbody id="userRows"></tbody>
-      </table>
-    </div>
-  </div>
+  <header class="navbar" id="navbar"></header>
 
-  <div class="card">
-    <h2>Thiết bị</h2>
-    <form id="deviceForm" class="form-grid">
-      <div class="field"><label>UID (vd farm-02)</label><input name="uid" required pattern="[a-z0-9][a-z0-9\-_]{1,62}"></div>
-      <div class="field"><label>Loại</label><select name="type"><option value="farm">Nông trại</option><option value="led">Bảng LED</option></select></div>
-      <div class="field"><label>Tên</label><input name="name"></div>
-      <div class="field"><label>Vị trí</label><input name="location"></div>
-      <div class="field"><label>Chủ sở hữu</label><select name="ownerId" class="owner-select"></select></div>
-      <div class="field" style="align-self:end"><button type="submit">Thêm thiết bị</button></div>
-    </form>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>UID</th><th>Loại</th><th>Tên / vị trí</th><th>Trạng thái</th><th>Chủ sở hữu</th><th></th></tr></thead>
-        <tbody id="deviceRows"></tbody>
-      </table>
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1>🛡️ Quản trị Hệ thống</h1>
+        <div class="muted">Quản lý người dùng (Supabase Auth), gán thiết bị và xem nhật ký hoạt động</div>
+      </div>
+      <button id="btnRefreshAll" class="btn btn-secondary btn-sm">Làm mới dữ liệu</button>
     </div>
-  </div>
 
-  <div class="card">
-    <div class="row between"><h2>Nhật ký hoạt động (100 dòng mới nhất)</h2><button class="small secondary" id="reloadLogs">Tải lại</button></div>
-    <div class="table-wrap" style="max-height:420px;overflow-y:auto">
-      <table>
-        <thead><tr><th>Thời gian</th><th>Người thực hiện</th><th>Thiết bị</th><th>Hành động</th><th>Chi tiết</th></tr></thead>
-        <tbody id="logRows"></tbody>
-      </table>
-    </div>
-  </div>
-</main>
-<script src="/js/admin.js"></script>
+    <section class="grid grid-2">
+      <div class="card">
+        <h2>👤 Tạo tài khoản mới</h2>
+        <form id="createUserForm">
+          <div class="form-row">
+            <div class="field">
+              <label>Email</label>
+              <input id="uEmail" type="email" required placeholder="khachhang@htnlab3.local" />
+            </div>
+            <div class="field">
+              <label>Mật khẩu (tối thiểu 6 ký tự)</label>
+              <input id="uPassword" type="password" minlength="6" required placeholder="User123456!" />
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="field">
+              <label>Họ tên</label>
+              <input id="uFullName" placeholder="Nguyễn Văn C" />
+            </div>
+            <div class="field">
+              <label>Vai trò</label>
+              <select id="uRole">
+                <option value="USER">USER (Người dùng)</option>
+                <option value="ADMIN">ADMIN (Quản trị)</option>
+              </select>
+            </div>
+          </div>
+          <button type="submit" class="btn btn-sm">Tạo tài khoản</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>🔌 Thêm thiết bị mới</h2>
+        <form id="createDeviceForm">
+          <div class="form-row">
+            <div class="field">
+              <label>Mã UID (ví dụ led-03, farm-02)</label>
+              <input id="dUid" required placeholder="led-03" />
+            </div>
+            <div class="field">
+              <label>Loại thiết bị</label>
+              <select id="dType">
+                <option value="led">Bảng LED (led)</option>
+                <option value="farm">Nông trại (farm)</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="field">
+              <label>Tên hiển thị</label>
+              <input id="dName" required placeholder="Bảng LED Cửa hàng 3" />
+            </div>
+            <div class="field">
+              <label>Vị trí</label>
+              <input id="dLocation" placeholder="Tầng 1" />
+            </div>
+          </div>
+          <div class="field">
+            <label>Gán chủ sở hữu</label>
+            <select id="dOwner"></select>
+          </div>
+          <button type="submit" class="btn btn-sm mt-12">Thêm thiết bị</button>
+        </form>
+      </div>
+    </section>
+
+    <section class="card mt-16">
+      <h2>👥 Danh sách người dùng</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Email</th><th>Họ tên</th><th>Vai trò</th><th>Trạng thái</th><th>Thao tác</th></tr>
+          </thead>
+          <tbody id="usersTable"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card mt-16">
+      <h2>📡 Danh sách thiết bị &amp; Gán quyền sở hữu</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>UID</th><th>Loại</th><th>Tên / Vị trí</th><th>Kết nối</th><th>Chủ sở hữu</th><th>Thao tác</th></tr>
+          </thead>
+          <tbody id="devicesTable"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card mt-16">
+      <h2>📜 Nhật ký hoạt động gần đây</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Thời gian</th><th>Người thực hiện</th><th>Thiết bị</th><th>Hành động</th><th>Chi tiết</th></tr>
+          </thead>
+          <tbody id="logsTable"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="/js/common.js"></script>
+  <script src="/js/admin.js"></script>
 </body>
 </html>

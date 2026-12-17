@@ -1,20 +1,12 @@
 package vn.htn.lab3.web;
 
-import org.springframework.http.HttpStatus;
-import org.springframework.security.core.Authentication;
-import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.ResponseStatus;
-import org.springframework.web.bind.annotation.RestController;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.*;
 import vn.htn.lab3.config.CurrentUser;
 import vn.htn.lab3.service.DeviceService;
-import vn.htn.lab3.service.DeviceService.DeviceView;
 
 import java.util.List;
 import java.util.UUID;
@@ -23,46 +15,49 @@ import java.util.UUID;
 @RequestMapping("/api/devices")
 public class DeviceController {
 
-    private final DeviceService deviceService;
+    private final DeviceService devices;
 
-    public DeviceController(DeviceService deviceService) {
-        this.deviceService = deviceService;
+    public DeviceController(DeviceService devices) {
+        this.devices = devices;
     }
 
-    public record CreateDeviceRequest(String uid, String type, String name, String location, UUID ownerId) {
-    }
-
-    public record UpdateDeviceRequest(String name, String location) {
-    }
-
-    public record AssignRequest(UUID ownerId) {
-    }
+    public record CreateDeviceBody(@NotBlank String uid, @NotBlank String type, String name, String location, UUID ownerId) {}
+    public record UpdateDeviceBody(String name, String location) {}
+    public record AssignBody(UUID ownerId) {}
 
     @GetMapping
-    public List<DeviceView> list(@RequestParam(required = false) String type, Authentication auth) {
-        return deviceService.listForUser(CurrentUser.from(auth), type);
+    public List<DeviceService.DeviceView> list(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(required = false) String type
+    ) {
+        return devices.listForUser(CurrentUser.from(jwt), type);
     }
 
     @PostMapping
-    @ResponseStatus(HttpStatus.CREATED)
-    public DeviceView create(@RequestBody CreateDeviceRequest req, Authentication auth) {
-        return deviceService.createDevice(req.uid(), req.type(), req.name(), req.location(), req.ownerId(),
-                CurrentUser.from(auth));
+    public DeviceService.DeviceView create(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody CreateDeviceBody body) {
+        return devices.createDevice(body.uid(), body.type(), body.name(), body.location(), body.ownerId(), CurrentUser.from(jwt));
     }
 
     @PutMapping("/{uid}")
-    public DeviceView update(@PathVariable String uid, @RequestBody UpdateDeviceRequest req, Authentication auth) {
-        return deviceService.updateDevice(uid, req.name(), req.location(), CurrentUser.from(auth));
+    public DeviceService.DeviceView update(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String uid,
+            @RequestBody UpdateDeviceBody body
+    ) {
+        return devices.updateDevice(uid, body.name(), body.location(), CurrentUser.from(jwt));
     }
 
     @PutMapping("/{uid}/assign")
-    public DeviceView assign(@PathVariable String uid, @RequestBody AssignRequest req, Authentication auth) {
-        return deviceService.assignOwner(uid, req.ownerId(), CurrentUser.from(auth));
+    public DeviceService.DeviceView assign(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String uid,
+            @RequestBody AssignBody body
+    ) {
+        return devices.assignOwner(uid, body.ownerId(), CurrentUser.from(jwt));
     }
 
     @DeleteMapping("/{uid}")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void delete(@PathVariable String uid, Authentication auth) {
-        deviceService.deleteDevice(uid, CurrentUser.from(auth));
+    public void remove(@AuthenticationPrincipal Jwt jwt, @PathVariable String uid) {
+        devices.deleteDevice(uid, CurrentUser.from(jwt));
     }
 }

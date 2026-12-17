@@ -1,258 +1,357 @@
-// ---------- LED matrix preview (8 rows x 32 cols) ----------
-const Matrix = (() => {
-  const COLS = 32, ROWS = 8;
-  let canvas, ctx, items = [], idx = 0, state = null, timer = null;
-  let power = true, brightness = 8;
+let ledDevices = [];
+let currentLedUid = null;
+let ledStomp = null;
+let ledState = { playlist: [], brightness: 8, autoBrightness: false, power: true };
 
-  // Turn text into an array of columns, each column = 8 booleans.
-  function textToColumns(text) {
-    const off = document.createElement('canvas');
-    const c = off.getContext('2d', { willReadFrequently: true });
-    c.font = 'bold 9px monospace';
-    const w = Math.max(1, Math.ceil(c.measureText(text).width));
-    off.width = w; off.height = ROWS;
-    c.font = 'bold 9px monospace';
-    c.textBaseline = 'top';
-    c.fillStyle = '#fff';
-    c.fillText(text, 0, -1);
-    const data = c.getImageData(0, 0, w, ROWS).data;
-    const cols = [];
-    for (let x = 0; x < w; x++) {
-      const col = [];
-      for (let y = 0; y < ROWS; y++) col.push(data[(y * w + x) * 4 + 3] > 110);
-      cols.push(col);
+// Dot-matrix preview state (32x8 MAX7219 chain of 4 modules)
+let previewTimer = null;
+let previewIdx = 0;
+let previewOffset = 0;
+let previewBlinkTick = 0;
+let previewCols = [];
+
+document.addEventListener('DOMContentLoaded', async () => {
+  const me = await requireAuth('led');
+  if (!me) return;
+
+  ledDevices = await apiFetch('/api/devices?type=led');
+  if (!ledDevices.length) {
+    document.getElementById('ledEmpty').style.display = 'block';
+    document.getElementById('ledSubtitle').textContent = 'Chưa có bảng LED';
+    return;
+  }
+
+  document.getElementById('ledContent').style.display = 'block';
+  const select = document.getElementById('ledSelect');
+  select.innerHTML = ledDevices
+    .map((d) => `<option value="${escapeHtml(d.uid)}">${escapeHtml(d.name)} (${escapeHtml(d.uid)})</option>`)
+    .join('');
+
+  select.addEventListener('change', () => selectLed(select.value));
+  bindLedActions();
+  await selectLed(ledDevices[0].uid);
+});
+
+async function selectLed(uid) {
+  currentLedUid = uid;
+  if (ledStomp) {
+    await ledStomp.deactivate();
+    ledStomp = null;
+  }
+  await loadLedContent();
+  ledStomp = await connectDeviceStomp(uid, (evt) => {
+    if (evt.uid === currentLedUid && evt.type === 'led-status') {
+      setLedOnline(!!evt.data?.online);
     }
-    return cols;
-  }
-
-  function draw(frame) {
-    const cw = canvas.width / COLS, ch = canvas.height / ROWS;
-    ctx.fillStyle = '#111';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    const alpha = 0.25 + 0.75 * (brightness / 15);
-    for (let x = 0; x < COLS; x++) {
-      for (let y = 0; y < ROWS; y++) {
-        const lit = power && frame && frame[x] && frame[x][y];
-        ctx.fillStyle = lit ? `rgba(255,60,40,${alpha})` : '#2a1a18';
-        ctx.beginPath();
-        ctx.arc(x * cw + cw / 2, y * ch + ch / 2, Math.min(cw, ch) * 0.38, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-  }
-
-  function windowAt(cols, start) {
-    const f = [];
-    for (let x = 0; x < COLS; x++) f.push(cols[start + x] || null);
-    return f;
-  }
-
-  function startItem() {
-    if (!items.length) { draw(null); return; }
-    const it = items[idx % items.length];
-    const cols = textToColumns(it.text || ' ');
-    state = { it, cols, step: 0 };
-    tick();
-  }
-
-  function next(delay) {
-    timer = setTimeout(() => { idx++; startItem(); }, delay);
-  }
-
-  function tick() {
-    const { it, cols } = state;
-    const speed = Math.max(15, it.speed || 55);
-    const pause = it.pause ?? 1500;
-    if (it.effect === 'PRINT') {
-      const pad = Math.floor((COLS - cols.length) / 2);
-      draw(windowAt(cols, -Math.max(0, pad)));
-      return next(Math.max(1500, pause + 1500));
-    }
-    if (it.effect === 'BLINK') {
-      const pad = Math.floor((COLS - cols.length) / 2);
-      const on = state.step % 2 === 0;
-      draw(on ? windowAt(cols, -Math.max(0, pad)) : null);
-      state.step++;
-      if (state.step >= 8) return next(pause);
-      timer = setTimeout(tick, 400);
-      return;
-    }
-    // Scroll: text enters from one side and leaves the other side.
-    const total = cols.length + COLS;
-    const s = state.step;
-    const start = it.effect === 'SCROLL_RIGHT' ? cols.length - s : s - COLS;
-    draw(windowAt(cols, start));
-    state.step++;
-    if (state.step > total) return next(pause);
-    timer = setTimeout(tick, speed);
-  }
-
-  return {
-    init(el) { canvas = el; ctx = el.getContext('2d'); draw(null); },
-    play(newItems, opts) {
-      clearTimeout(timer);
-      items = newItems.filter(i => i.text && i.text.trim());
-      idx = 0;
-      power = opts.power; brightness = opts.brightness;
-      startItem();
-    },
-    setLook(opts) { power = opts.power; brightness = opts.brightness; }
-  };
-})();
-
-// Remove Vietnamese accents (same idea as server VietnameseTextUtil).
-function toAscii(s) {
-  return (s || '').replace(/đ/g, 'd').replace(/Đ/g, 'D')
-    .normalize('NFD').replace(/[̀-ͯ]/g, '')
-    .replace(/[^\x20-\x7E]/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  });
 }
 
-(async () => {
-  await App.requireLogin();
-  const rt = App.realtime();
-  const $ = id => document.getElementById(id);
-  const EFFECTS = [['SCROLL_LEFT', 'Chạy sang trái'], ['SCROLL_RIGHT', 'Chạy sang phải'], ['PRINT', 'Đứng yên'], ['BLINK', 'Nhấp nháy']];
-  let devices = await App.api('/api/devices?type=led');
-  let uid = null, current = null, unsubscribe = null;
-  Matrix.init($('matrix'));
-
-  if (devices.length === 0) { $('noLed').classList.remove('hidden'); return; }
-
-  function renderList() {
-    $('ledList').innerHTML = devices.map(d => `
-      <div class="led-item ${d.uid === uid ? 'selected' : ''}" data-uid="${App.esc(d.uid)}">
-        <strong>${App.esc(d.name)}</strong><br>
-        <span class="muted">${App.esc(d.uid)} · ${App.esc(d.location || '')}</span><br>
-        <span class="badge ${d.online ? 'online' : 'offline'}">${d.online ? 'online' : 'offline'}</span>
-      </div>`).join('');
-  }
-  $('ledList').onclick = e => {
-    const el = e.target.closest('.led-item');
-    if (el) App.safe(select)(el.dataset.uid);
+async function loadLedContent() {
+  const data = await apiFetch(`/api/led/${currentLedUid}/content`);
+  ledState = {
+    playlist: data.playlist?.length ? data.playlist : [{ text: 'Xin chào!', effect: 'SCROLL_LEFT', speed: 55, pause: 1500 }],
+    brightness: data.brightness ?? 8,
+    autoBrightness: !!data.autoBrightness,
+    power: !!data.power
   };
 
-  function setOnline(online) {
-    $('onlineBadge').textContent = online ? 'online' : 'offline';
-    $('onlineBadge').className = 'badge ' + (online ? 'online' : 'offline');
-    const d = devices.find(x => x.uid === uid);
-    if (d) { d.online = online; renderList(); }
-  }
+  document.getElementById('ledSubtitle').textContent = `${data.name} — ${data.location || 'Chưa đặt vị trí'}`;
+  document.getElementById('ledVersionBadge').textContent = 'v' + data.version;
+  document.getElementById('inDevName').value = data.name || '';
+  document.getElementById('inDevLocation').value = data.location || '';
+  document.getElementById('inBrightness').value = ledState.brightness;
+  document.getElementById('brightnessVal').textContent = ledState.brightness;
+  document.getElementById('inAutoBright').checked = ledState.autoBrightness;
+  document.getElementById('inSchEnabled').checked = !!data.scheduleEnabled;
+  document.getElementById('inOnTime').value = data.onTime || '07:00';
+  document.getElementById('inOffTime').value = data.offTime || '22:00';
 
-  // ----- Playlist editor -----
-  function rowHtml(it) {
-    return `<div class="playlist-row">
-      <div class="text-col"><label>Nội dung</label><input class="p-text" maxlength="120" value="${App.esc(it.text)}"></div>
-      <div><label>Hiệu ứng</label><select class="p-effect">${EFFECTS.map(([v, t]) =>
-        `<option value="${v}" ${v === it.effect ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-      <div><label>Tốc độ (ms)</label><input class="p-speed" type="number" min="15" max="200" value="${it.speed}"></div>
-      <div><label>Dừng (ms)</label><input class="p-pause" type="number" min="0" max="10000" value="${it.pause}"></div>
-      <div><button class="small danger p-del" title="Xoá">✕</button></div>
-    </div>`;
-  }
+  setLedOnline(data.online);
+  renderPlaylistEditor();
+  restartMatrixPreview();
+}
 
-  function readPlaylist() {
-    return [...document.querySelectorAll('.playlist-row')].map(r => ({
-      text: r.querySelector('.p-text').value,
-      effect: r.querySelector('.p-effect').value,
-      speed: Number(r.querySelector('.p-speed').value) || 55,
-      pause: Number(r.querySelector('.p-pause').value) || 0
-    }));
-  }
+function setLedOnline(online) {
+  const b = document.getElementById('ledOnlineBadge');
+  b.className = 'badge ' + (online ? 'badge-online' : 'badge-offline');
+  b.textContent = online ? '● Trực tuyến' : '● Ngoại tuyến';
+}
 
-  function look() {
-    return { power: $('power').checked, brightness: Number($('brightness').value) };
-  }
+function toAsciiLocal(str) {
+  return String(str || '')
+    .replace(/đ/g, 'd').replace(/Đ/g, 'D')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\x20-\x7E]/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
 
-  function preview() {
-    Matrix.play(readPlaylist().map(i => Object.assign({}, i, { text: toAscii(i.text) })), look());
-  }
+function renderPlaylistEditor() {
+  const wrap = document.getElementById('playlistContainer');
+  wrap.innerHTML = ledState.playlist.map((item, idx) => `
+    <div class="playlist-item" data-idx="${idx}">
+      <div class="field">
+        <label>Nội dung #${idx + 1} (ASCII: <code>${escapeHtml(toAsciiLocal(item.text))}</code>)</label>
+        <input type="text" class="pl-text" value="${escapeHtml(item.text)}" maxlength="120" />
+      </div>
+      <div class="form-row mt-12" style="margin-bottom:0;">
+        <div class="field">
+          <label>Hiệu ứng</label>
+          <select class="pl-effect">
+            <option value="SCROLL_LEFT" ${item.effect === 'SCROLL_LEFT' ? 'selected' : ''}>Chạy trái</option>
+            <option value="SCROLL_RIGHT" ${item.effect === 'SCROLL_RIGHT' ? 'selected' : ''}>Chạy phải</option>
+            <option value="PRINT" ${item.effect === 'PRINT' ? 'selected' : ''}>Đứng yên</option>
+            <option value="BLINK" ${item.effect === 'BLINK' ? 'selected' : ''}>Nhấp nháy</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Tốc độ (ms)</label>
+          <input type="number" class="pl-speed" min="15" max="200" value="${item.speed || 55}" />
+        </div>
+        <div class="field">
+          <label>Dừng (ms)</label>
+          <input type="number" class="pl-pause" min="0" max="10000" value="${item.pause ?? 1500}" />
+        </div>
+        <div style="display:flex;align-items:flex-end;">
+          <button type="button" class="btn btn-danger btn-sm pl-del">Xóa</button>
+        </div>
+      </div>
+    </div>
+  `).join('');
 
-  function renderContent(c) {
-    current = c;
-    $('ledName').textContent = c.name;
-    $('ledLocation').textContent = c.location || '';
-    setOnline(c.online);
-    $('playlist').innerHTML = c.playlist.map(rowHtml).join('');
-    $('power').checked = c.power;
-    $('brightness').value = c.brightness;
-    $('brightVal').textContent = c.brightness;
-    $('autoBrightness').checked = c.autoBrightness;
-    $('schedEnabled').checked = c.scheduleEnabled;
-    $('onTime').value = c.onTime || '07:00';
-    $('offTime').value = c.offTime || '22:00';
-    preview();
-  }
-
-  let previewTimer = null;
-  $('playlist').addEventListener('input', () => { clearTimeout(previewTimer); previewTimer = setTimeout(preview, 500); });
-  $('playlist').addEventListener('change', preview);
-  $('playlist').onclick = e => {
-    if (e.target.classList.contains('p-del')) {
-      if (document.querySelectorAll('.playlist-row').length <= 1) return App.toast('Cần ít nhất 1 dòng', true);
-      e.target.closest('.playlist-row').remove();
-      preview();
-    }
-  };
-  $('addRow').onclick = () => {
-    if (document.querySelectorAll('.playlist-row').length >= 10) return App.toast('Tối đa 10 dòng', true);
-    $('playlist').insertAdjacentHTML('beforeend', rowHtml({ text: '', effect: 'SCROLL_LEFT', speed: 55, pause: 1500 }));
-  };
-  $('brightness').oninput = () => { $('brightVal').textContent = $('brightness').value; Matrix.setLook(look()); };
-
-  $('saveContent').onclick = App.safe(async () => {
-    const c = await App.api(`/api/led/${uid}/content`, { method: 'PUT', body: {
-      playlist: readPlaylist(), brightness: Number($('brightness').value),
-      autoBrightness: $('autoBrightness').checked, power: $('power').checked
-    } });
-    renderContent(c);
-    App.toast('Đã gửi nội dung phiên bản v' + c.version);
-  });
-
-  $('power').onchange = App.safe(async () => {
-    const c = await App.api(`/api/led/${uid}/power`, { method: 'PUT', body: { power: $('power').checked } });
-    current = c;
-    Matrix.setLook(look());
-    App.toast(c.power ? 'Đã bật bảng LED' : 'Đã tắt bảng LED');
-  });
-
-  $('saveSchedule').onclick = App.safe(async () => {
-    const c = await App.api(`/api/led/${uid}/schedule`, { method: 'PUT', body: {
-      enabled: $('schedEnabled').checked, onTime: $('onTime').value, offTime: $('offTime').value
-    } });
-    current = c;
-    App.toast(c.scheduleEnabled ? `Bảng sẽ tự bật ${c.onTime} – tắt ${c.offTime}` : 'Đã tắt lịch hoạt động');
-  });
-
-  $('editInfoBtn').onclick = App.safe(async () => {
-    const d = devices.find(x => x.uid === uid);
-    const name = prompt('Tên bảng LED:', d.name);
-    if (name === null) return;
-    const loc = prompt('Vị trí:', d.location);
-    if (loc === null) return;
-    Object.assign(d, await App.api(`/api/devices/${uid}`, { method: 'PUT', body: { name, location: loc } }));
-    $('ledName').textContent = d.name;
-    $('ledLocation').textContent = d.location;
-    renderList();
-    App.toast('Đã cập nhật');
-  });
-
-  async function select(newUid) {
-    uid = newUid;
-    renderList();
-    $('ledContent').classList.remove('hidden');
-    $('deviceVersion').textContent = '';
-    if (unsubscribe) unsubscribe();
-    renderContent(await App.api(`/api/led/${uid}/content`));
-    unsubscribe = rt.subscribe(uid, ev => {
-      if (ev.type !== 'led-status' && ev.type !== 'status') return;
-      setOnline(ev.data.online);
-      const info = ev.data.info;
-      if (info && info.version != null) {
-        const ok = current && info.version === current.version;
-        $('deviceVersion').textContent = `Bảng đang chạy v${info.version}` + (ok ? ' ✓' : ' (đang đồng bộ…)');
-      }
+  wrap.querySelectorAll('.playlist-item').forEach((node) => {
+    const idx = Number(node.dataset.idx);
+    node.querySelector('.pl-text').addEventListener('input', (e) => {
+      ledState.playlist[idx].text = e.target.value;
+      node.querySelector('code').textContent = toAsciiLocal(e.target.value);
+      restartMatrixPreview();
     });
-  }
+    node.querySelector('.pl-effect').addEventListener('change', (e) => {
+      ledState.playlist[idx].effect = e.target.value;
+      restartMatrixPreview();
+    });
+    node.querySelector('.pl-speed').addEventListener('change', (e) => {
+      ledState.playlist[idx].speed = Number(e.target.value) || 55;
+      restartMatrixPreview();
+    });
+    node.querySelector('.pl-pause').addEventListener('change', (e) => {
+      ledState.playlist[idx].pause = Number(e.target.value) || 1500;
+    });
+    node.querySelector('.pl-del').addEventListener('click', () => {
+      if (ledState.playlist.length <= 1) {
+        showToast('Cần giữ ít nhất 1 dòng nội dung', 'error');
+        return;
+      }
+      ledState.playlist.splice(idx, 1);
+      renderPlaylistEditor();
+      restartMatrixPreview();
+    });
+  });
+}
 
-  await select(devices[0].uid);
-})().catch(e => { if (e.message !== 'not logged in' && e.message !== 'forbidden') App.toast(e.message, true); });
+function bindLedActions() {
+  document.getElementById('btnAddItem').addEventListener('click', () => {
+    if (ledState.playlist.length >= 10) {
+      showToast('Tối đa 10 dòng nội dung', 'error');
+      return;
+    }
+    ledState.playlist.push({ text: 'Thông báo mới', effect: 'SCROLL_LEFT', speed: 55, pause: 1500 });
+    renderPlaylistEditor();
+    restartMatrixPreview();
+  });
+
+  document.getElementById('inBrightness').addEventListener('input', (e) => {
+    ledState.brightness = Number(e.target.value);
+    document.getElementById('brightnessVal').textContent = ledState.brightness;
+  });
+
+  document.getElementById('inAutoBright').addEventListener('change', (e) => {
+    ledState.autoBrightness = e.target.checked;
+  });
+
+  document.getElementById('btnSaveContent').addEventListener('click', async () => {
+    try {
+      const res = await apiFetch(`/api/led/${currentLedUid}/content`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          playlist: ledState.playlist,
+          brightness: ledState.brightness,
+          autoBrightness: ledState.autoBrightness,
+          power: ledState.power
+        })
+      });
+      document.getElementById('ledVersionBadge').textContent = 'v' + res.version;
+      showToast('Đã lưu & đẩy nội dung xuống bảng LED (v' + res.version + ')');
+    } catch (e) {
+      showToast(e.message, 'error');
+    }
+  });
+
+  document.getElementById('btnPowerOn').addEventListener('click', () => togglePower(true));
+  document.getElementById('btnPowerOff').addEventListener('click', () => togglePower(false));
+
+  document.getElementById('ledScheduleForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      await apiFetch(`/api/led/${currentLedUid}/schedule`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          enabled: document.getElementById('inSchEnabled').checked,
+          onTime: document.getElementById('inOnTime').value,
+          offTime: document.getElementById('inOffTime').value
+        })
+      });
+      showToast('Đã lưu khung giờ hoạt động bảng LED');
+    } catch (e) {
+      showToast(e.message, 'error');
+    }
+  });
+
+  document.getElementById('deviceInfoForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      const updated = await apiFetch(`/api/devices/${currentLedUid}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          name: document.getElementById('inDevName').value.trim(),
+          location: document.getElementById('inDevLocation').value.trim()
+        })
+      });
+      document.getElementById('ledSubtitle').textContent = `${updated.name} — ${updated.location || 'Chưa đặt vị trí'}`;
+      showToast('Đã cập nhật tên và vị trí thiết bị');
+    } catch (e) {
+      showToast(e.message, 'error');
+    }
+  });
+}
+
+async function togglePower(power) {
+  try {
+    const res = await apiFetch(`/api/led/${currentLedUid}/power`, {
+      method: 'PUT',
+      body: JSON.stringify({ power })
+    });
+    ledState.power = res.power;
+    document.getElementById('ledVersionBadge').textContent = 'v' + res.version;
+    showToast(power ? 'Đã BẬT bảng LED' : 'Đã TẮT bảng LED');
+    drawMatrixFrame();
+  } catch (e) {
+    showToast(e.message, 'error');
+  }
+}
+
+function rasterizeTextToColumns(text) {
+  const clean = toAsciiLocal(text) || ' ';
+  const off = document.createElement('canvas');
+  const ctx = off.getContext('2d');
+  ctx.font = 'bold 8px monospace';
+  const w = Math.max(32, Math.ceil(ctx.measureText(clean).width) + 2);
+  off.width = w;
+  off.height = 8;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, w, 8);
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 8px monospace';
+  ctx.textBaseline = 'top';
+  ctx.fillText(clean, 1, 0);
+
+  const img = ctx.getImageData(0, 0, w, 8).data;
+  const cols = [];
+  for (let x = 0; x < w; x++) {
+    let bits = 0;
+    for (let y = 0; y < 8; y++) {
+      if (img[(y * w + x) * 4] > 90) {
+        bits |= (1 << y);
+      }
+    }
+    cols.push(bits);
+  }
+  return cols;
+}
+
+function restartMatrixPreview() {
+  if (previewTimer) clearInterval(previewTimer);
+  previewIdx = 0;
+  loadCurrentSlide();
+  const speed = Math.max(25, Math.min(200, ledState.playlist[previewIdx]?.speed || 55));
+  previewTimer = setInterval(stepMatrixPreview, speed);
+}
+
+function loadCurrentSlide() {
+  const item = ledState.playlist[previewIdx] || { text: 'READY', effect: 'SCROLL_LEFT', speed: 55 };
+  const ascii = toAsciiLocal(item.text) || 'READY';
+  previewCols = rasterizeTextToColumns(ascii);
+  previewOffset = item.effect === 'SCROLL_RIGHT' ? -previewCols.length : 32;
+  previewBlinkTick = 0;
+  document.getElementById('asciiPreviewLabel').textContent =
+    `Đang hiển thị [${previewIdx + 1}/${ledState.playlist.length}] (${item.effect}): "${ascii}"`;
+}
+
+function stepMatrixPreview() {
+  const item = ledState.playlist[previewIdx];
+  if (!item) return;
+
+  if (item.effect === 'SCROLL_LEFT') {
+    previewOffset--;
+    if (previewOffset < -previewCols.length - 4) {
+      previewIdx = (previewIdx + 1) % ledState.playlist.length;
+      loadCurrentSlide();
+    }
+  } else if (item.effect === 'SCROLL_RIGHT') {
+    previewOffset++;
+    if (previewOffset > 36) {
+      previewIdx = (previewIdx + 1) % ledState.playlist.length;
+      loadCurrentSlide();
+    }
+  } else {
+    previewBlinkTick++;
+    if (previewBlinkTick > 36) {
+      previewIdx = (previewIdx + 1) % ledState.playlist.length;
+      loadCurrentSlide();
+    }
+  }
+  drawMatrixFrame();
+}
+
+function drawMatrixFrame() {
+  const canvas = document.getElementById('ledCanvas');
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#090b10';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const item = ledState.playlist[previewIdx] || { effect: 'SCROLL_LEFT' };
+  const blinkOff = item.effect === 'BLINK' && Math.floor(previewBlinkTick / 5) % 2 === 1;
+  const alpha = 0.25 + (ledState.brightness / 15) * 0.75;
+
+  const pitch = 20;
+  const r = 7;
+
+  for (let col = 0; col < 32; col++) {
+    let srcCol;
+    if (item.effect === 'PRINT' || item.effect === 'BLINK') {
+      srcCol = col;
+    } else {
+      srcCol = col - previewOffset;
+    }
+    const bits = (srcCol >= 0 && srcCol < previewCols.length) ? previewCols[srcCol] : 0;
+
+    for (let row = 0; row < 8; row++) {
+      const lit = ledState.power && !blinkOff && ((bits & (1 << row)) !== 0);
+      const cx = col * pitch + 10;
+      const cy = row * pitch + 12;
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      if (lit) {
+        ctx.fillStyle = `rgba(255, 42, 42, ${alpha.toFixed(2)})`;
+        ctx.shadowColor = '#ff2a2a';
+        ctx.shadowBlur = 8;
+      } else {
+        ctx.fillStyle = '#1d191c';
+        ctx.shadowBlur = 0;
+      }
+      ctx.fill();
+    }
+  }
+  ctx.shadowBlur = 0;
+}

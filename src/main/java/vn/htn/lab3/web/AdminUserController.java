@@ -1,16 +1,10 @@
 package vn.htn.lab3.web;
 
-import org.springframework.http.HttpStatus;
-import org.springframework.security.core.Authentication;
-import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.ResponseStatus;
-import org.springframework.web.bind.annotation.RestController;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.*;
 import vn.htn.lab3.config.CurrentUser;
 import vn.htn.lab3.domain.Profile;
 import vn.htn.lab3.service.UserService;
@@ -23,54 +17,57 @@ import java.util.UUID;
 @RequestMapping("/api/admin/users")
 public class AdminUserController {
 
-    private final UserService userService;
+    private final UserService users;
 
-    public AdminUserController(UserService userService) {
-        this.userService = userService;
+    public AdminUserController(UserService users) {
+        this.users = users;
     }
 
-    public record CreateUserRequest(String email, String password, String fullName, String role) {
-    }
-
-    public record UpdateUserRequest(String fullName, String role) {
-    }
-
-    public record LockRequest(Boolean locked) {
-    }
-
-    public record PasswordRequest(String password) {
-    }
+    public record CreateUserBody(@NotBlank String email, @NotBlank String password, String fullName, String role) {}
+    public record UpdateUserBody(String fullName, String role) {}
+    public record BanBody(boolean banned) {}
+    public record ResetPasswordBody(@NotBlank String password) {}
 
     @GetMapping
     public List<Profile> list() {
-        return userService.listUsers();
+        return users.listUsers();
     }
 
     @PostMapping
-    @ResponseStatus(HttpStatus.CREATED)
-    public Profile create(@RequestBody CreateUserRequest req, Authentication auth) {
-        return userService.createUser(req.email(), req.password(), req.fullName(), req.role(), CurrentUser.from(auth));
+    public Profile create(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody CreateUserBody body) {
+        return users.createUser(body.email(), body.password(), body.fullName(), body.role(), CurrentUser.from(jwt));
     }
 
     @PutMapping("/{id}")
-    public Profile update(@PathVariable UUID id, @RequestBody UpdateUserRequest req, Authentication auth) {
-        return userService.updateUser(id, req.fullName(), req.role(), CurrentUser.from(auth));
+    public Profile update(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable UUID id,
+            @RequestBody UpdateUserBody body
+    ) {
+        return users.updateUser(id, body.fullName(), body.role(), CurrentUser.from(jwt));
     }
 
-    @PutMapping("/{id}/lock")
-    public Profile lock(@PathVariable UUID id, @RequestBody LockRequest req, Authentication auth) {
-        return userService.setBanned(id, Boolean.TRUE.equals(req.locked()), CurrentUser.from(auth));
+    @PutMapping("/{id}/ban")
+    public Profile setBanned(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable UUID id,
+            @RequestBody BanBody body
+    ) {
+        return users.setBanned(id, body.banned(), CurrentUser.from(jwt));
     }
 
-    @PutMapping("/{id}/password")
-    public Map<String, Object> password(@PathVariable UUID id, @RequestBody PasswordRequest req, Authentication auth) {
-        userService.resetPassword(id, req.password(), CurrentUser.from(auth));
+    @PutMapping("/{id}/reset-password")
+    public Map<String, Object> resetPassword(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable UUID id,
+            @Valid @RequestBody ResetPasswordBody body
+    ) {
+        users.resetPassword(id, body.password(), CurrentUser.from(jwt));
         return Map.of("ok", true);
     }
 
     @DeleteMapping("/{id}")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void delete(@PathVariable UUID id, Authentication auth) {
-        userService.deleteUser(id, CurrentUser.from(auth));
+    public void remove(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
+        users.deleteUser(id, CurrentUser.from(jwt));
     }
 }

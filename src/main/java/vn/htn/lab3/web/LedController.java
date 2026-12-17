@@ -1,17 +1,10 @@
 package vn.htn.lab3.web;
 
-import org.springframework.security.core.Authentication;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PutMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.*;
 import vn.htn.lab3.config.CurrentUser;
-import vn.htn.lab3.service.ApiException;
 import vn.htn.lab3.service.LedService;
-import vn.htn.lab3.service.LedService.LedContentView;
-import vn.htn.lab3.service.LedService.PlaylistItem;
 
 import java.util.List;
 
@@ -19,44 +12,51 @@ import java.util.List;
 @RequestMapping("/api/led/{uid}")
 public class LedController {
 
-    private final LedService ledService;
+    private final LedService led;
 
-    public LedController(LedService ledService) {
-        this.ledService = ledService;
+    public LedController(LedService led) {
+        this.led = led;
     }
 
-    public record ContentRequest(List<PlaylistItem> playlist, Integer brightness,
-                                 Boolean autoBrightness, Boolean power) {
-    }
+    public record UpdateContentBody(
+            List<LedService.PlaylistItem> playlist,
+            Integer brightness,
+            Boolean autoBrightness,
+            Boolean power
+    ) {}
 
-    public record PowerRequest(Boolean power) {
-    }
-
-    public record ScheduleRequest(Boolean enabled, String onTime, String offTime) {
-    }
+    public record PowerBody(boolean power) {}
+    public record LedScheduleBody(boolean enabled, String onTime, String offTime) {}
 
     @GetMapping("/content")
-    public LedContentView content(@PathVariable String uid, Authentication auth) {
-        return ledService.getContent(uid, CurrentUser.from(auth));
+    public LedService.LedContentView getContent(@AuthenticationPrincipal Jwt jwt, @PathVariable String uid) {
+        return led.getContent(uid, CurrentUser.from(jwt));
     }
 
     @PutMapping("/content")
-    public LedContentView updateContent(@PathVariable String uid, @RequestBody ContentRequest req, Authentication auth) {
-        return ledService.updateContent(uid, req.playlist(), req.brightness(), req.autoBrightness(), req.power(),
-                CurrentUser.from(auth));
+    public LedService.LedContentView updateContent(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String uid,
+            @RequestBody UpdateContentBody body
+    ) {
+        return led.updateContent(uid, body.playlist(), body.brightness(), body.autoBrightness(), body.power(), CurrentUser.from(jwt));
     }
 
     @PutMapping("/power")
-    public LedContentView power(@PathVariable String uid, @RequestBody PowerRequest req, Authentication auth) {
-        if (req.power() == null) {
-            throw ApiException.badRequest("Thiếu trường 'power' (true/false)");
-        }
-        return ledService.setPower(uid, req.power(), CurrentUser.from(auth));
+    public LedService.LedContentView setPower(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String uid,
+            @RequestBody PowerBody body
+    ) {
+        return led.setPower(uid, body.power(), CurrentUser.from(jwt));
     }
 
     @PutMapping("/schedule")
-    public LedContentView schedule(@PathVariable String uid, @RequestBody ScheduleRequest req, Authentication auth) {
-        return ledService.updateSchedule(uid, Boolean.TRUE.equals(req.enabled()), req.onTime(), req.offTime(),
-                CurrentUser.from(auth));
+    public LedService.LedContentView updateSchedule(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String uid,
+            @RequestBody LedScheduleBody body
+    ) {
+        return led.updateSchedule(uid, body.enabled(), body.onTime(), body.offTime(), CurrentUser.from(jwt));
     }
 }
